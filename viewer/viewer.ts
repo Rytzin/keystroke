@@ -1,9 +1,18 @@
+import { join } from 'node:path';
 import { readSessionFile, formatEvent } from './sessionReader';
+import { listSessionFiles, buildAggregateSummary, formatAggregateSummary } from './aggregateViewer';
 
 const filePath = process.argv[2];
+
 if (!filePath) {
-  console.error('Usage: npm run viewer -- <path-to-.klog-file>');
-  process.exit(1);
+  const dir = join(process.cwd(), 'sessions');
+  const files = listSessionFiles(dir);
+  if (files.length === 0) {
+    console.log(`No session files found in ${dir}`);
+    process.exit(0);
+  }
+  console.log(formatAggregateSummary(buildAggregateSummary(files)));
+  process.exit(0);
 }
 
 const { events } = readSessionFile(filePath);

@@ -98,7 +98,7 @@ test('formatEvent produces a readable line with modifiers and repeat tag', () =>
     absoluteMs: 1755700000500,
   });
   assert.match(line, /down/);
-  assert.match(line, /keycode=0x001e/);
+  assert.match(line, /key=A/);
   assert.match(line, /mods=shift/);
   assert.match(line, /\[repeat\]/);
 });

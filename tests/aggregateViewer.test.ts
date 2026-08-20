@@ -1,0 +1,150 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, basename } from 'node:path';
+import { encodeHeader, encodeEvent, type KeyEventRecord } from '../src/binaryFormat';
+import { listSessionFiles, buildAggregateSummary, formatAggregateSummary } from '../viewer/aggregateViewer';
+
+function writeSessionFile(dir: string, name: string, startEpochMs: number, events: KeyEventRecord[]): string {
+  const filePath = join(dir, name);
+  const buffers = [encodeHeader(startEpochMs), ...events.map(encodeEvent)];
+  writeFileSync(filePath, Buffer.concat(buffers));
+  return filePath;
+}
+
+test('listSessionFiles returns only .klog files sorted by name, and empty for a missing directory', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    writeFileSync(join(dir, 'notes.txt'), 'ignore me');
+    writeSessionFile(dir, 'b.klog', 1000, []);
+    writeSessionFile(dir, 'a.klog', 1000, []);
+
+    const files = listSessionFiles(dir);
+    assert.deepEqual(
+      files.map((f) => basename(f)),
+      ['a.klog', 'b.klog'],
+    );
+    assert.deepEqual(listSessionFiles(join(dir, 'does-not-exist')), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildAggregateSummary combines counts, date range, and top keys across sessions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const aDown: KeyEventRecord = {
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode: 0x001e,
+      deltaMs: 100,
+    };
+    const aUp: KeyEventRecord = { ...aDown, eventType: 'up' };
+    const aRepeat: KeyEventRecord = { ...aDown, isRepeat: true };
+    const bDown: KeyEventRecord = { ...aDown, keycode: 0x0030 };
+
+    const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [aDown, aUp, aRepeat]);
+    const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [aDown, bDown, bDown]);
+
+    const summary = buildAggregateSummary([file1, file2]);
+    assert.equal(summary.sessionCount, 2);
+    assert.equal(summary.earliestStartMs, 1000);
+    assert.equal(summary.latestStartMs, 2000);
+    assert.equal(summary.totalEvents, 6);
+    assert.equal(summary.totalKeyPresses, 4);
+    assert.equal(summary.totalRepeats, 1);
+    assert.deepEqual(summary.topKeycodes[0], { keycode: 0x001e, count: 2 });
+    assert.deepEqual(summary.topKeycodes[1], { keycode: 0x0030, count: 2 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildAggregateSummary tallies words across sessions, ignoring the session boundary', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number, deltaMs: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs,
+    });
+    const H = 0x23;
+    const I = 0x17;
+    const B = 0x30;
+    const Y = 0x15;
+    const E = 0x12;
+    const SPACE = 0x0039;
+
+    // file1: "hi hi "
+    const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+      down(H, 0),
+      down(I, 100),
+      down(SPACE, 100),
+      down(H, 500),
+      down(I, 100),
+      down(SPACE, 100),
+    ]);
+    // file2: "bye "
+    const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [
+      down(B, 0),
+      down(Y, 100),
+      down(E, 100),
+      down(SPACE, 100),
+    ]);
+
+    const summary = buildAggregateSummary([file1, file2]);
+    assert.deepEqual(summary.topWords, [
+      { word: 'hi', count: 2 },
+      { word: 'bye', count: 1 },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('formatAggregateSummary renders a readable summary with date range, top keys, and top words', () => {
+  const summary = {
+    sessionCount: 2,
+    earliestStartMs: 1755700000000,
+    latestStartMs: 1755800000000,
+    totalEvents: 10,
+    totalKeyPresses: 4,
+    totalRepeats: 1,
+    topKeycodes: [{ keycode: 0x001e, count: 2 }],
+    topWords: [{ word: 'hi', count: 3 }],
+  };
+  const text = formatAggregateSummary(summary);
+  assert.match(text, /Sessions: 2/);
+  assert.match(text, /Date range:/);
+  assert.match(text, /Total events: 10/);
+  assert.match(text, /Key presses: 4 \(\+ 1 OS repeats\)/);
+  assert.match(text, /A {13}2/);
+  assert.match(text, /Most used words:/);
+  assert.match(text, /hi {12}3/);
+});
+
+test('formatAggregateSummary omits date range and word section when there are no sessions', () => {
+  const summary = {
+    sessionCount: 0,
+    earliestStartMs: null,
+    latestStartMs: null,
+    totalEvents: 0,
+    totalKeyPresses: 0,
+    totalRepeats: 0,
+    topKeycodes: [],
+    topWords: [],
+  };
+  const text = formatAggregateSummary(summary);
+  assert.doesNotMatch(text, /Date range:/);
+  assert.doesNotMatch(text, /Most used words:/);
+});
