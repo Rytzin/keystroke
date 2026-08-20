@@ -1,0 +1,20 @@
+{
+  "name": "keystroke-logger",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --import tsx --test tests/",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx src/main.ts",
+    "viewer": "tsx viewer/viewer.ts"
+  },
+  "dependencies": {
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "tsx": "^4.23.12",
+    "@types/node": "^20.14.0"
+  }
+}
