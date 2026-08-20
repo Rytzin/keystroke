@@ -9,5 +9,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "viewer/**/*.ts", "tests/**/*.ts"]
+  "include": ["src/**/*.ts", "viewer/**/*.ts", "web/**/*.ts", "tests/**/*.ts"]
 }
