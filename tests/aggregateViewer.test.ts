@@ -353,6 +353,61 @@ test('buildAggregateSummary accepts a topLimit option to widen topWords/topKeyco
   }
 });
 
+test('buildAggregateSummary computes a wordGraphNoStopWords that drops stop-word nodes and bridges the content words either side of one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs: 0,
+    });
+    const F = 0x21;
+    const O = 0x18;
+    const X = 0x2d;
+    const T = 0x14;
+    const H = 0x23;
+    const E = 0x12;
+    const D = 0x20;
+    const G = 0x22;
+    const SPACE = 0x0039;
+    const word = (codes: number[]) => [...codes.map(down), down(SPACE)];
+
+    // "fox the dog" — "the" is a stop word, so wordGraphNoStopWords should
+    // drop it as a node entirely and link fox<->dog directly, even though
+    // they're not adjacent in the raw typed sequence.
+    const file = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+      ...word([F, O, X]),
+      ...word([T, H, E]),
+      ...word([D, O, G]),
+    ]);
+
+    const summary = buildAggregateSummary([file], { wordGraph: { minEdgeWeight: 1 } });
+    assert.equal(
+      summary.wordGraphNoStopWords.nodes.some((n) => n.word === 'the'),
+      false,
+      'expected "the" to be dropped as a stop-word node',
+    );
+    assert.ok(summary.wordGraphNoStopWords.nodes.some((n) => n.word === 'fox'));
+    assert.ok(summary.wordGraphNoStopWords.nodes.some((n) => n.word === 'dog'));
+    assert.ok(
+      summary.wordGraphNoStopWords.edges.some(
+        (e) => (e.a === 'fox' && e.b === 'dog') || (e.a === 'dog' && e.b === 'fox'),
+      ),
+      'expected fox and dog to be linked directly once "the" is removed from the sequence',
+    );
+    // The regular wordGraph is unaffected — "the" still appears there since
+    // it's real typed data, and fox/dog are still only linked to "the".
+    assert.ok(summary.wordGraph.nodes.some((n) => n.word === 'the'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('formatAggregateSummary renders a readable summary with date range, top keys, and top words', () => {
   const summary = {
     sessionCount: 2,
@@ -367,6 +422,7 @@ test('formatAggregateSummary renders a readable summary with date range, top key
     topWordsNoStopWords: [{ word: 'hi', count: 3 }],
     struggleWords: [],
     wordGraph: { nodes: [], edges: [] },
+    wordGraphNoStopWords: { nodes: [], edges: [] },
   };
   const text = formatAggregateSummary(summary);
   assert.match(text, /Sessions: 2/);
@@ -392,6 +448,7 @@ test('formatAggregateSummary omits date range and word section when there are no
     topWordsNoStopWords: [],
     struggleWords: [],
     wordGraph: { nodes: [], edges: [] },
+    wordGraphNoStopWords: { nodes: [], edges: [] },
   };
   const text = formatAggregateSummary(summary);
   assert.doesNotMatch(text, /Date range:/);

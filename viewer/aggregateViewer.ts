@@ -36,6 +36,7 @@ export interface AggregateSummary {
   topWordsNoStopWords: WordCount[];
   struggleWords: StruggleWord[];
   wordGraph: WordGraph;
+  wordGraphNoStopWords: WordGraph;
 }
 
 function topNKeycodes(
@@ -68,6 +69,8 @@ export function buildAggregateSummary(
   const keycodeCounts = new Map<number, number>();
   const wordCounts = new Map<string, number>();
   const edgeCounts = new Map<string, number>();
+  const wordCountsNoStopWords = new Map<string, number>();
+  const edgeCountsNoStopWords = new Map<string, number>();
   const wordInstances: WordInstance[] = [];
 
   for (const filePath of filePaths) {
@@ -104,6 +107,21 @@ export function buildAggregateSummary(
     for (const [key, weight] of countAdjacentWordPairs(instances)) {
       edgeCounts.set(key, (edgeCounts.get(key) ?? 0) + weight);
     }
+
+    // Stop words are dropped from the sequence *before* adjacency is
+    // computed here (not just filtered out of the result afterward, the
+    // way topWordsNoStopWords does it) — so "fox the dog" links fox and
+    // dog directly. That's the whole point of hiding stop words on the
+    // graph: two content words either side of a filler word are exactly
+    // the kind of real relationship the raw sequence otherwise buries
+    // under "the"/"to"/"it" connecting to almost everything.
+    const contentInstances = instances.filter((instance) => !STOP_WORDS.has(instance.word));
+    for (const [word, count] of countWords(contentInstances.map((instance) => instance.word))) {
+      wordCountsNoStopWords.set(word, (wordCountsNoStopWords.get(word) ?? 0) + count);
+    }
+    for (const [key, weight] of countAdjacentWordPairs(contentInstances)) {
+      edgeCountsNoStopWords.set(key, (edgeCountsNoStopWords.get(key) ?? 0) + weight);
+    }
   }
 
   return {
@@ -119,6 +137,7 @@ export function buildAggregateSummary(
     topWordsNoStopWords: topWords(wordCounts, topLimit, STOP_WORDS),
     struggleWords: computeStruggleWords(wordInstances),
     wordGraph: buildWordGraph(wordCounts, edgeCounts, options.wordGraph),
+    wordGraphNoStopWords: buildWordGraph(wordCountsNoStopWords, edgeCountsNoStopWords, options.wordGraph),
   };
 }
 

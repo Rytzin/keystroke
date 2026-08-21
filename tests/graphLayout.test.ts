@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { computeGraphLayout } from '../web/graphLayout';
 import type { GraphNode, GraphEdge } from '../viewer/wordGraph';
 
-test('computeGraphLayout returns one positioned node per input node, within bounds', () => {
+test('computeGraphLayout returns one positioned node per input node, within its returned canvas size', () => {
   const nodes: GraphNode[] = [
     { word: 'the', count: 10 },
     { word: 'fox', count: 5 },
@@ -15,8 +15,10 @@ test('computeGraphLayout returns one positioned node per input node, within boun
   for (const n of layout.nodes) {
     assert.ok(Number.isFinite(n.x));
     assert.ok(Number.isFinite(n.y));
-    assert.ok(n.x >= 0 && n.x <= 800);
-    assert.ok(n.y >= 0 && n.y <= 600);
+    // The canvas is sized to fit the settled layout (not the requested
+    // seed size), so bounds are checked against what's actually returned.
+    assert.ok(n.x >= 0 && n.x <= layout.width);
+    assert.ok(n.y >= 0 && n.y <= layout.height);
   }
   assert.equal(layout.edges.length, 1);
 });
@@ -90,26 +92,65 @@ test('computeGraphLayout never lets two node circles overlap', () => {
   }
 });
 
-test('computeGraphLayout clamps nodes to a circular boundary around the canvas center, not a rectangular one', () => {
-  // More nodes than a 400x400 canvas can comfortably fit without
-  // crowding, so several get pushed all the way out to the boundary.
-  // Varying counts (rather than all-equal) keeps most radii small and
-  // realistic — all-equal counts would give every node the max radius,
-  // an unrealistically crowded edge case for this particular check.
+test('computeGraphLayout grows the canvas to fit a wide layout instead of clamping it into the requested seed size', () => {
+  // 40 fully-disconnected nodes have nothing pulling them together, so
+  // mutual repulsion alone pushes them into a spread far wider than a
+  // 400x400 seed could hold without artificially cramming them — there's
+  // no boundary clamp anymore, so the returned canvas should reflect that.
   const nodes: GraphNode[] = Array.from({ length: 40 }, (_, i) => ({ word: `w${i}`, count: 40 - i }));
   const layout = computeGraphLayout(nodes, [], { width: 400, height: 400 });
-  const centerX = 200;
-  const centerY = 200;
-  // min(width,height)/2 - MARGIN, with generous slack for collision
-  // resolution (which runs after the boundary clamp, so it can nudge a
-  // clamped node back out a little — favoring "never overlapping" over
-  // an exact boundary, since overlap is the more visible problem of the
-  // two). The real assertion here is "not a rectangle": a rectangular
-  // clamp would let corner nodes sit tens of pixels farther from center
-  // than this.
-  const maxAllowed = 400 / 2 - 40 + 10;
+
+  assert.ok(
+    layout.width > 400 || layout.height > 400,
+    `expected the canvas to grow past the 400x400 seed, got ${layout.width}x${layout.height}`,
+  );
   for (const n of layout.nodes) {
-    const dist = Math.hypot(n.x - centerX, n.y - centerY);
-    assert.ok(dist <= maxAllowed, `node ${n.word} at distance ${dist} exceeds circular boundary ${maxAllowed}`);
+    assert.ok(n.x >= 0 && n.x <= layout.width);
+    assert.ok(n.y >= 0 && n.y <= layout.height);
   }
+});
+
+test('computeGraphLayout keeps two unconnected word clusters visibly separated from each other', () => {
+  // Two "star" clusters — a hub plus satellites only edged to that hub —
+  // with zero edges between them. This is the actual complaint the new
+  // physics is meant to fix: distinct word groups should read as
+  // distinct shapes, not blur into one uniform crowd.
+  const clusterA: GraphNode[] = [
+    { word: 'hubA', count: 50 },
+    ...Array.from({ length: 6 }, (_, i) => ({ word: `a${i}`, count: 10 })),
+  ];
+  const clusterB: GraphNode[] = [
+    { word: 'hubB', count: 50 },
+    ...Array.from({ length: 6 }, (_, i) => ({ word: `b${i}`, count: 10 })),
+  ];
+  const edges: GraphEdge[] = [
+    ...clusterA.slice(1).map((n) => ({ a: 'hubA', b: n.word, weight: 3 })),
+    ...clusterB.slice(1).map((n) => ({ a: 'hubB', b: n.word, weight: 3 })),
+  ];
+  const layout = computeGraphLayout([...clusterA, ...clusterB], edges, { width: 800, height: 600 });
+  const byWord = new Map(layout.nodes.map((n) => [n.word, n]));
+
+  const centroid = (words: string[]) => {
+    const pts = words.map((w) => byWord.get(w)!);
+    return {
+      x: pts.reduce((sum, p) => sum + p.x, 0) / pts.length,
+      y: pts.reduce((sum, p) => sum + p.y, 0) / pts.length,
+    };
+  };
+  const maxSpreadFromCentroid = (words: string[], c: { x: number; y: number }) =>
+    Math.max(...words.map((w) => Math.hypot(byWord.get(w)!.x - c.x, byWord.get(w)!.y - c.y)));
+
+  const wordsA = clusterA.map((n) => n.word);
+  const wordsB = clusterB.map((n) => n.word);
+  const centroidA = centroid(wordsA);
+  const centroidB = centroid(wordsB);
+  const spreadA = maxSpreadFromCentroid(wordsA, centroidA);
+  const spreadB = maxSpreadFromCentroid(wordsB, centroidB);
+  const clusterDistance = Math.hypot(centroidA.x - centroidB.x, centroidA.y - centroidB.y);
+
+  assert.ok(
+    clusterDistance > (spreadA + spreadB),
+    `expected clusters farther apart (${clusterDistance.toFixed(1)}) than their own internal spread ` +
+      `(${spreadA.toFixed(1)} + ${spreadB.toFixed(1)})`,
+  );
 });

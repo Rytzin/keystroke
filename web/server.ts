@@ -22,6 +22,7 @@ export function buildDashboardHtml(sessionsDir: string): string {
     topCharactersNoSpace: asWordCounts(summary.topKeycodesNoSpace),
     struggleWords: summary.struggleWords,
     wordGraph: summary.wordGraph,
+    wordGraphNoStopWords: summary.wordGraphNoStopWords,
   });
 }
 

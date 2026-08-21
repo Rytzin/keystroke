@@ -88,7 +88,11 @@ test('buildDashboardHtml requests a wider word graph than the wordGraph module d
 
   try {
     const html = buildDashboardHtml(dir);
-    const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
+    // Scoped to the default-visible (with-stop-words) scene specifically —
+    // the hidden "hide stop words" scene is also present in the markup
+    // (just display:none), so counting the whole Graph tab-panel would
+    // double up on nodes that survive in both.
+    const graphScene = html.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '';
     const circleCount = (graphScene.match(/<circle class="graph-node"/g) ?? []).length;
     assert.equal(circleCount, WORD_COUNT);
   } finally {

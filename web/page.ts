@@ -167,19 +167,32 @@ function renderGraphNodes(layout: ReturnType<typeof computeGraphLayout>): string
     .join('');
 }
 
-function renderGraphScene(graph: WordGraph): string {
+function renderGraphSvg(sceneId: string, graph: WordGraph, visibleByDefault: boolean): string {
+  const display = visibleByDefault ? 'block' : 'none';
   if (graph.nodes.length === 0) {
-    return '<p class="coming-soon">Not enough word data yet &mdash; keep typing and words used together will show up here.</p>';
+    return `<p class="coming-soon" data-graph-scene="${sceneId}" style="display: ${display}">Not enough word data yet &mdash; keep typing and words used together will show up here.</p>`;
   }
   const layout = computeGraphLayout(graph.nodes, graph.edges, { width: GRAPH_WIDTH, height: GRAPH_HEIGHT });
   return `
-    <p class="panel-caption">Words you use together &mdash; node size is frequency, scroll to zoom, drag to pan.</p>
-    <svg id="graph-svg" width="${GRAPH_WIDTH}" height="${GRAPH_HEIGHT}" viewBox="0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}">
-      <g id="graph-viewport">
+    <svg class="graph-svg" data-graph-scene="${sceneId}" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" style="display: ${display}">
+      <g class="graph-viewport">
         ${renderGraphEdges(layout)}
         ${renderGraphNodes(layout)}
       </g>
     </svg>`;
+}
+
+function renderGraphScene(graph: WordGraph, graphNoStopWords: WordGraph): string {
+  return `
+    <p class="panel-caption">Words you use together &mdash; node size is frequency, scroll to zoom, drag to pan.</p>
+    ${renderGraphSvg('graph', graph, true)}
+    ${renderGraphSvg('graph-no-stopwords', graphNoStopWords, false)}
+    <div class="graph-controls">
+      <label class="hide-space-toggle">
+        <input type="checkbox" class="hide-graph-stopwords-checkbox" />
+        Hide stop words
+      </label>
+    </div>`;
 }
 
 export interface DashboardData {
@@ -189,6 +202,7 @@ export interface DashboardData {
   topCharactersNoSpace: WordCount[];
   struggleWords: StruggleWord[];
   wordGraph: WordGraph;
+  wordGraphNoStopWords: WordGraph;
 }
 
 export function renderDashboardPage(data: DashboardData): string {
@@ -435,6 +449,11 @@ export function renderDashboardPage(data: DashboardData): string {
   .chart-controls[data-mode='characters'] .hide-stopwords-toggle {
     display: none;
   }
+  .graph-controls {
+    position: fixed;
+    right: 36px;
+    bottom: 36px;
+  }
 </style>
 </head>
 <body>
@@ -487,7 +506,7 @@ export function renderDashboardPage(data: DashboardData): string {
     <p class="coming-soon">Pace view &mdash; coming soon.</p>
   </div>
   <div class="tab-panel" data-tab="Graph" style="display: none">
-    ${renderGraphScene(data.wordGraph)}
+    ${renderGraphScene(data.wordGraph, data.wordGraphNoStopWords)}
   </div>
   <div class="wheel" role="button" tabindex="0" aria-label="Click the left or right side, or press an arrow key, to spin between dashboards">
     ${renderSpokes()}
@@ -619,83 +638,105 @@ export function renderDashboardPage(data: DashboardData): string {
     })();
 
     (function () {
-      var svg = document.getElementById('graph-svg');
-      if (!svg) return;
-      var viewport = document.getElementById('graph-viewport');
-      var nodeGroups = Array.prototype.slice.call(document.querySelectorAll('.graph-node-group'));
-      var MIN_SCALE = 0.5;
-      var MAX_SCALE = 4;
-      var CHAR_WIDTH_RATIO = 0.6; // average glyph width as a fraction of font-size
-      var scale = 1;
-      var translateX = 0;
-      var translateY = 0;
-      var dragging = false;
-      var dragStart = null;
-      var dragOrigin = null;
+      // Hiding stop words swaps in a whole different node/edge set (and
+      // therefore a differently-shaped layout), not just a filtered view
+      // of the same one — so each scene gets its own <svg>, and each of
+      // those gets its own independent zoom/pan state, rather than one
+      // shared viewport trying to serve two unrelated layouts.
+      var svgs = Array.prototype.slice.call(document.querySelectorAll('.graph-svg'));
 
-      function applyTransform() {
-        viewport.setAttribute('transform', 'translate(' + translateX + ',' + translateY + ') scale(' + scale + ')');
-      }
+      function setupGraphZoom(svg) {
+        var viewport = svg.querySelector('.graph-viewport');
+        var nodeGroups = Array.prototype.slice.call(svg.querySelectorAll('.graph-node-group'));
+        var MIN_SCALE = 0.5;
+        var MAX_SCALE = 4;
+        var CHAR_WIDTH_RATIO = 0.6; // average glyph width as a fraction of font-size
+        var scale = 1;
+        var translateX = 0;
+        var translateY = 0;
+        var dragging = false;
+        var dragStart = null;
+        var dragOrigin = null;
 
-      function svgPoint(clientX, clientY) {
-        var pt = svg.createSVGPoint();
-        pt.x = clientX;
-        pt.y = clientY;
-        var ctm = svg.getScreenCTM();
-        return pt.matrixTransform(ctm.inverse());
-      }
+        function applyTransform() {
+          viewport.setAttribute('transform', 'translate(' + translateX + ',' + translateY + ') scale(' + scale + ')');
+        }
 
-      function updateLabelVisibility() {
-        nodeGroups.forEach(function (group) {
-          var radius = parseFloat(group.getAttribute('data-radius'));
-          var fontSize = parseFloat(group.getAttribute('data-font-size'));
-          var word = group.getAttribute('data-word');
-          var onScreenRadius = radius * scale;
-          var estimatedTextWidth = word.length * fontSize * CHAR_WIDTH_RATIO;
-          var label = group.querySelector('.graph-label');
-          label.style.display = onScreenRadius * 2 >= estimatedTextWidth ? 'block' : 'none';
+        function svgPoint(clientX, clientY) {
+          var pt = svg.createSVGPoint();
+          pt.x = clientX;
+          pt.y = clientY;
+          var ctm = svg.getScreenCTM();
+          return pt.matrixTransform(ctm.inverse());
+        }
+
+        function updateLabelVisibility() {
+          nodeGroups.forEach(function (group) {
+            var radius = parseFloat(group.getAttribute('data-radius'));
+            var fontSize = parseFloat(group.getAttribute('data-font-size'));
+            var word = group.getAttribute('data-word');
+            var onScreenRadius = radius * scale;
+            var estimatedTextWidth = word.length * fontSize * CHAR_WIDTH_RATIO;
+            var label = group.querySelector('.graph-label');
+            label.style.display = onScreenRadius * 2 >= estimatedTextWidth ? 'block' : 'none';
+          });
+        }
+
+        svg.addEventListener(
+          'wheel',
+          function (event) {
+            event.preventDefault();
+            var point = svgPoint(event.clientX, event.clientY);
+            var worldX = (point.x - translateX) / scale;
+            var worldY = (point.y - translateY) / scale;
+            var factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
+            var newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
+            translateX = point.x - worldX * newScale;
+            translateY = point.y - worldY * newScale;
+            scale = newScale;
+            applyTransform();
+            updateLabelVisibility();
+          },
+          { passive: false },
+        );
+
+        svg.addEventListener('mousedown', function (event) {
+          dragging = true;
+          dragStart = { x: event.clientX, y: event.clientY };
+          dragOrigin = { x: translateX, y: translateY };
         });
+
+        window.addEventListener('mousemove', function (event) {
+          if (!dragging) return;
+          var start = svgPoint(dragStart.x, dragStart.y);
+          var current = svgPoint(event.clientX, event.clientY);
+          translateX = dragOrigin.x + (current.x - start.x);
+          translateY = dragOrigin.y + (current.y - start.y);
+          applyTransform();
+        });
+
+        window.addEventListener('mouseup', function () {
+          dragging = false;
+        });
+
+        applyTransform();
+        updateLabelVisibility();
       }
 
-      svg.addEventListener(
-        'wheel',
-        function (event) {
-          event.preventDefault();
-          var point = svgPoint(event.clientX, event.clientY);
-          var worldX = (point.x - translateX) / scale;
-          var worldY = (point.y - translateY) / scale;
-          var factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
-          var newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
-          translateX = point.x - worldX * newScale;
-          translateY = point.y - worldY * newScale;
-          scale = newScale;
-          applyTransform();
-          updateLabelVisibility();
-        },
-        { passive: false },
-      );
+      svgs.forEach(setupGraphZoom);
+    })();
 
-      svg.addEventListener('mousedown', function (event) {
-        dragging = true;
-        dragStart = { x: event.clientX, y: event.clientY };
-        dragOrigin = { x: translateX, y: translateY };
+    (function () {
+      var checkbox = document.querySelector('.hide-graph-stopwords-checkbox');
+      if (!checkbox) return;
+      var scenes = Array.prototype.slice.call(document.querySelectorAll('[data-graph-scene]'));
+
+      checkbox.addEventListener('change', function () {
+        var active = checkbox.checked ? 'graph-no-stopwords' : 'graph';
+        scenes.forEach(function (scene) {
+          scene.style.display = scene.getAttribute('data-graph-scene') === active ? 'block' : 'none';
+        });
       });
-
-      window.addEventListener('mousemove', function (event) {
-        if (!dragging) return;
-        var start = svgPoint(dragStart.x, dragStart.y);
-        var current = svgPoint(event.clientX, event.clientY);
-        translateX = dragOrigin.x + (current.x - start.x);
-        translateY = dragOrigin.y + (current.y - start.y);
-        applyTransform();
-      });
-
-      window.addEventListener('mouseup', function () {
-        dragging = false;
-      });
-
-      applyTransform();
-      updateLabelVisibility();
     })();
   </script>
 </body>
