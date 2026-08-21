@@ -4,6 +4,7 @@ import { readSessionFile } from './sessionReader';
 import { keycodeName, SPACE_KEYCODE } from './keycodeNames';
 import { extractWordInstances, countWords, topWords, type WordCount, type WordInstance } from './wordStats';
 import { computeStruggleWords, type StruggleWord } from './struggleWords';
+import { countAdjacentWordPairs, buildWordGraph, type WordGraph, type WordGraphOptions } from './wordGraph';
 import { STOP_WORDS } from './stopWords';
 
 export function listSessionFiles(dir: string): string[] {
@@ -34,6 +35,7 @@ export interface AggregateSummary {
   topWords: WordCount[];
   topWordsNoStopWords: WordCount[];
   struggleWords: StruggleWord[];
+  wordGraph: WordGraph;
 }
 
 function topNKeycodes(
@@ -50,6 +52,7 @@ function topNKeycodes(
 
 export interface BuildAggregateSummaryOptions {
   topLimit?: number;
+  wordGraph?: WordGraphOptions;
 }
 
 export function buildAggregateSummary(
@@ -64,6 +67,7 @@ export function buildAggregateSummary(
   let totalRepeats = 0;
   const keycodeCounts = new Map<number, number>();
   const wordCounts = new Map<string, number>();
+  const edgeCounts = new Map<string, number>();
   const wordInstances: WordInstance[] = [];
 
   for (const filePath of filePaths) {
@@ -95,6 +99,11 @@ export function buildAggregateSummary(
     for (const [word, count] of countWords(instances.map((instance) => instance.word))) {
       wordCounts.set(word, (wordCounts.get(word) ?? 0) + count);
     }
+    // Co-occurrence edges are counted per-file too — same reasoning as the
+    // comment above: adjacency across a session boundary isn't real.
+    for (const [key, weight] of countAdjacentWordPairs(instances)) {
+      edgeCounts.set(key, (edgeCounts.get(key) ?? 0) + weight);
+    }
   }
 
   return {
@@ -109,6 +118,7 @@ export function buildAggregateSummary(
     topWords: topWords(wordCounts, topLimit),
     topWordsNoStopWords: topWords(wordCounts, topLimit, STOP_WORDS),
     struggleWords: computeStruggleWords(wordInstances),
+    wordGraph: buildWordGraph(wordCounts, edgeCounts, options.wordGraph),
   };
 }
 

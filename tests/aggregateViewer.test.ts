@@ -154,6 +154,64 @@ test('buildAggregateSummary tallies words across sessions, ignoring the session 
   }
 });
 
+test('buildAggregateSummary computes a wordGraph, never linking words across a session boundary', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs: 0,
+    });
+    const Q = 0x10;
+    const U = 0x16;
+    const I = 0x17;
+    const C = 0x2e;
+    const K = 0x25;
+    const F = 0x21;
+    const O = 0x18;
+    const X = 0x2d;
+    const A = 0x1e;
+    const T = 0x14;
+    const J = 0x24;
+    const M = 0x32;
+    const P = 0x19;
+    const SPACE = 0x0039;
+    const word = (codes: number[]) => [...codes.map(down), down(SPACE)];
+
+    // file1: "quick cat" — file2: "fox jump" — each file gives its first
+    // word a real within-file edge (so it survives buildWordGraph's
+    // edgeless-node filter) while still testing the thing this test is
+    // actually about: if the two files' word instances were concatenated
+    // before counting edges, "quick|fox" would wrongly appear as an edge,
+    // since they'd look adjacent.
+    const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+      ...word([Q, U, I, C, K]),
+      ...word([C, A, T]),
+    ]);
+    const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [
+      ...word([F, O, X]),
+      ...word([J, U, M, P]),
+    ]);
+
+    const summary = buildAggregateSummary([file1, file2], { wordGraph: { minEdgeWeight: 1 } });
+    assert.ok(summary.wordGraph.nodes.some((n) => n.word === 'quick'));
+    assert.ok(summary.wordGraph.nodes.some((n) => n.word === 'fox'));
+    assert.equal(
+      summary.wordGraph.edges.some(
+        (e) => (e.a === 'quick' && e.b === 'fox') || (e.a === 'fox' && e.b === 'quick'),
+      ),
+      false,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('buildAggregateSummary computes struggleWords from per-word timing and backspace data across sessions', () => {
   const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
   try {
@@ -308,6 +366,7 @@ test('formatAggregateSummary renders a readable summary with date range, top key
     topWords: [{ word: 'hi', count: 3 }],
     topWordsNoStopWords: [{ word: 'hi', count: 3 }],
     struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
   };
   const text = formatAggregateSummary(summary);
   assert.match(text, /Sessions: 2/);
@@ -332,6 +391,7 @@ test('formatAggregateSummary omits date range and word section when there are no
     topWords: [],
     topWordsNoStopWords: [],
     struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
   };
   const text = formatAggregateSummary(summary);
   assert.doesNotMatch(text, /Date range:/);

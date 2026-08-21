@@ -13,6 +13,7 @@ test('renderDashboardPage renders a complete HTML document with the title and on
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
   });
 
   assert.match(html, /<!DOCTYPE html>/i);
@@ -36,6 +37,7 @@ test('renderDashboardPage renders the "All time" header metadata', () => {
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
   });
   assert.match(html, /All time/);
   assert.match(html, /class="header-meta"/);
@@ -48,13 +50,14 @@ test('renderDashboardPage escapes special characters in word labels', () => {
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
   });
   assert.match(html, /&lt;script&gt;&amp;&quot;/);
   assert.equal(html.includes('<script>&"'), false);
 });
 
 test('renderDashboardPage handles an empty word list without throwing', () => {
-  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
+  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [], wordGraph: { nodes: [], edges: [] } });
   assert.match(html, /<!DOCTYPE html>/i);
   const rectCount = (html.match(/<rect class="bar"/g) ?? []).length;
   assert.equal(rectCount, 0);
@@ -62,7 +65,7 @@ test('renderDashboardPage handles an empty word list without throwing', () => {
 
 test('renderDashboardPage renders separate 10/25/50 scenes per dataset, slicing from the given data', () => {
   const topWords = Array.from({ length: 15 }, (_, i) => ({ word: `word${i}`, count: 100 - i }));
-  const html = renderDashboardPage({ topWords, topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
+  const html = renderDashboardPage({ topWords, topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [], wordGraph: { nodes: [], edges: [] } });
 
   const countBars = (sceneId: string): number => {
     const scene = html.match(new RegExp(`data-scene="${sceneId}"[\\s\\S]*?</g>`))?.[0] ?? '';
@@ -76,7 +79,7 @@ test('renderDashboardPage renders separate 10/25/50 scenes per dataset, slicing 
 
 test('renderDashboardPage shows word labels only on the 10-item scene; 25/50 scenes drop labels and add hover tooltips', () => {
   const topWords = Array.from({ length: 12 }, (_, i) => ({ word: `word${i}`, count: 100 - i }));
-  const html = renderDashboardPage({ topWords, topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
+  const html = renderDashboardPage({ topWords, topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [], wordGraph: { nodes: [], edges: [] } });
 
   const scene = (sceneId: string): string => html.match(new RegExp(`data-scene="${sceneId}"[\\s\\S]*?</g>`))?.[0] ?? '';
 
@@ -94,6 +97,7 @@ test('renderDashboardPage renders a Top: 10/25/50 segmented control, defaulting 
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
   });
   assert.match(html, /data-topn-button="10"/);
   assert.match(html, /data-topn-button="25"/);
@@ -109,6 +113,7 @@ test('renderDashboardPage renders the Words/Characters toggle and a "hide space"
     topCharacters: [{ word: 'Space', count: 50 }],
     topCharactersNoSpace: [],
     struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
   });
   assert.match(html, /class="chart-controls"/);
   assert.match(html, /data-mode-button="words"/);
@@ -123,6 +128,7 @@ test('renderDashboardPage renders a "hide stop words" option that only shows in 
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
   });
   assert.match(html, /class="hide-stopwords-checkbox"/);
   assert.match(html, /chart-controls\[data-mode='characters'\] \.hide-stopwords-toggle/);
@@ -138,6 +144,7 @@ test('renderDashboardPage renders topWordsNoStopWords as its own chart scene, se
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
   });
 
   const wordsScene = html.match(/data-scene="words-10"[\s\S]*?<\/g>/)?.[0] ?? '';
@@ -159,6 +166,7 @@ test('renderDashboardPage renders words, characters, and characters-no-space as 
     ],
     topCharactersNoSpace: [{ word: 'E', count: 20 }],
     struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
   });
 
   const wordsScene = html.match(/data-scene="words-10"[\s\S]*?<\/g>/)?.[0] ?? '';
@@ -173,8 +181,8 @@ test('renderDashboardPage renders words, characters, and characters-no-space as 
 });
 
 test('renderDashboardPage includes a "Struggle" wheel tab', () => {
-  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
-  assert.match(html, /data-angle="90">Struggle</);
+  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [], wordGraph: { nodes: [], edges: [] } });
+  assert.match(html, /data-angle="72">Struggle</);
 });
 
 test('renderDashboardPage renders struggle words as bars with a tooltip of the raw timing/backspace numbers', () => {
@@ -187,6 +195,7 @@ test('renderDashboardPage renders struggle words as bars with a tooltip of the r
       { word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 },
       { word: 'the', occurrences: 50, medianDeltaMs: 90, avgBackspaces: 0, score: 5 },
     ],
+    wordGraph: { nodes: [], edges: [] },
   });
 
   const struggleScene = html.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
@@ -209,6 +218,7 @@ test('renderDashboardPage colors word bars and struggle bars with distinct, non-
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }],
+    wordGraph: { nodes: [], edges: [] },
   });
   assert.match(html, /\.bar\s*\{[^}]*fill:\s*var\(--primary\)/);
   assert.match(html, /\.bar-struggle\s*\{[^}]*fill:\s*var\(--accent\)/);
@@ -216,6 +226,136 @@ test('renderDashboardPage colors word bars and struggle bars with distinct, non-
 });
 
 test('renderDashboardPage shows an empty-state message when there are no eligible struggle words', () => {
-  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
+  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [], wordGraph: { nodes: [], edges: [] } });
   assert.match(html, /Not enough repeated words yet/);
+});
+
+test('renderDashboardPage includes a "Graph" wheel tab', () => {
+  const html = renderDashboardPage({
+    topWords: [],
+    topWordsNoStopWords: [],
+    topCharacters: [],
+    topCharactersNoSpace: [],
+    struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
+  });
+  assert.match(html, />Graph</);
+});
+
+test('renderDashboardPage renders one circle per graph node and one line per graph edge', () => {
+  const html = renderDashboardPage({
+    topWords: [],
+    topWordsNoStopWords: [],
+    topCharacters: [],
+    topCharactersNoSpace: [],
+    struggleWords: [],
+    wordGraph: {
+      nodes: [
+        { word: 'the', count: 50 },
+        { word: 'fox', count: 10 },
+        { word: 'dog', count: 8 },
+      ],
+      edges: [
+        { a: 'the', b: 'fox', weight: 5 },
+        { a: 'fox', b: 'dog', weight: 3 },
+      ],
+    },
+  });
+
+  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
+  const circleCount = (graphScene.match(/<circle class="graph-node"/g) ?? []).length;
+  const lineCount = (graphScene.match(/<line class="graph-edge"/g) ?? []).length;
+  assert.equal(circleCount, 3);
+  assert.equal(lineCount, 2);
+});
+
+test('renderDashboardPage gives each graph node a hover tooltip with its word and count, no always-visible text label', () => {
+  const html = renderDashboardPage({
+    topWords: [],
+    topWordsNoStopWords: [],
+    topCharacters: [],
+    topCharactersNoSpace: [],
+    struggleWords: [],
+    wordGraph: {
+      nodes: [{ word: 'the', count: 50 }],
+      edges: [],
+    },
+  });
+  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
+  assert.match(graphScene, /<title>the: 50<\/title>/);
+});
+
+test('renderDashboardPage wraps the graph nodes/edges in a transformable viewport group', () => {
+  const html = renderDashboardPage({
+    topWords: [],
+    topWordsNoStopWords: [],
+    topCharacters: [],
+    topCharactersNoSpace: [],
+    struggleWords: [],
+    wordGraph: {
+      nodes: [{ word: 'the', count: 50 }],
+      edges: [],
+    },
+  });
+  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
+  assert.match(
+    graphScene,
+    /<svg id="graph-svg"[^>]*>[\s\S]*<g id="graph-viewport">[\s\S]*<circle class="graph-node"/,
+  );
+});
+
+test('renderDashboardPage gives each graph node a hidden label carrying its word and radius', () => {
+  const html = renderDashboardPage({
+    topWords: [],
+    topWordsNoStopWords: [],
+    topCharacters: [],
+    topCharactersNoSpace: [],
+    struggleWords: [],
+    wordGraph: {
+      nodes: [{ word: 'the', count: 50 }],
+      edges: [],
+    },
+  });
+  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
+  assert.match(graphScene, /<g class="graph-node-group" data-radius="[0-9.]+" data-word="the"[^>]*>/);
+  assert.match(graphScene, /<text class="graph-label"[^>]*style="display: none[^"]*"[^>]*>the<\/text>/);
+});
+
+test('renderDashboardPage scales each graph label\'s font size with its node radius, not a flat constant', () => {
+  const html = renderDashboardPage({
+    topWords: [],
+    topWordsNoStopWords: [],
+    topCharacters: [],
+    topCharactersNoSpace: [],
+    struggleWords: [],
+    wordGraph: {
+      nodes: [
+        { word: 'the', count: 100 },
+        { word: 'rare', count: 1 },
+      ],
+      edges: [{ a: 'the', b: 'rare', weight: 5 }],
+    },
+  });
+  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
+  const bigGroup = graphScene.match(/<g class="graph-node-group" data-radius="([0-9.]+)" data-word="the" data-font-size="([0-9.]+)">/);
+  const smallGroup = graphScene.match(/<g class="graph-node-group" data-radius="([0-9.]+)" data-word="rare" data-font-size="([0-9.]+)">/);
+  assert.ok(bigGroup, 'expected a graph-node-group for "the"');
+  assert.ok(smallGroup, 'expected a graph-node-group for "rare"');
+  const bigFontSize = Number.parseFloat(bigGroup![2]);
+  const smallFontSize = Number.parseFloat(smallGroup![2]);
+  assert.ok(bigFontSize > smallFontSize, `expected the bigger node's font (${bigFontSize}) to exceed the smaller node's (${smallFontSize})`);
+  assert.match(graphScene, new RegExp(`<text class="graph-label"[^>]*font-size: ${bigGroup![2]}px[^"]*"[^>]*>the</text>`));
+});
+
+test('renderDashboardPage shows an empty-state message on the Graph tab when there are no nodes', () => {
+  const html = renderDashboardPage({
+    topWords: [],
+    topWordsNoStopWords: [],
+    topCharacters: [],
+    topCharactersNoSpace: [],
+    struggleWords: [],
+    wordGraph: { nodes: [], edges: [] },
+  });
+  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
+  assert.match(graphScene, /Not enough word data yet/);
 });

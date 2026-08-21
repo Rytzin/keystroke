@@ -1,6 +1,8 @@
 import type { WordCount } from '../viewer/wordStats';
 import type { StruggleWord } from '../viewer/struggleWords';
+import type { WordGraph } from '../viewer/wordGraph';
 import { computeChartLayout, tickToY } from './chart';
+import { computeGraphLayout } from './graphLayout';
 
 const MARGIN_LEFT = 70;
 const MARGIN_TOP = 20;
@@ -32,7 +34,7 @@ function renderGridlines(yAxisTicks: number[], topTick: number): string {
     .join('');
 }
 
-const WHEEL_TABS = ['Insights', 'Struggle', 'Sessions', 'Pace'];
+const WHEEL_TABS = ['Insights', 'Struggle', 'Sessions', 'Pace', 'Graph'];
 const WHEEL_SIZE = 520;
 const WHEEL_BOTTOM_OFFSET = -340;
 const SPOKE_RADIUS = 210;
@@ -123,12 +125,70 @@ function renderStruggleScene(words: StruggleWord[]): string {
       </g>`;
 }
 
+const GRAPH_WIDTH = 900;
+const GRAPH_HEIGHT = 560;
+const GRAPH_MIN_FONT = 8;
+const GRAPH_MAX_FONT = 14;
+const GRAPH_FONT_RATIO = 0.45;
+
+function computeLabelFontSize(radius: number): number {
+  return Math.max(GRAPH_MIN_FONT, Math.min(GRAPH_MAX_FONT, radius * GRAPH_FONT_RATIO));
+}
+
+function renderGraphEdges(layout: ReturnType<typeof computeGraphLayout>): string {
+  const maxWeight = layout.edges.reduce((max, e) => Math.max(max, e.weight), 1);
+  const nodeByWord = new Map(layout.nodes.map((n) => [n.word, n]));
+  return layout.edges
+    .map((edge) => {
+      const a = nodeByWord.get(edge.a);
+      const b = nodeByWord.get(edge.b);
+      if (!a || !b) return '';
+      const strength = edge.weight / maxWeight;
+      const strokeWidth = (1 + 3 * strength).toFixed(2);
+      const opacity = (0.15 + 0.55 * strength).toFixed(2);
+      return `<line class="graph-edge" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${strokeWidth}" opacity="${opacity}" />`;
+    })
+    .join('');
+}
+
+function renderGraphNodes(layout: ReturnType<typeof computeGraphLayout>): string {
+  return layout.nodes
+    .map((node) => {
+      const radius = node.radius.toFixed(2);
+      const fontSize = computeLabelFontSize(node.radius).toFixed(2);
+      const word = escapeXml(node.word);
+      const tooltip = escapeXml(`${node.word}: ${node.count}`);
+      return `
+      <g class="graph-node-group" data-radius="${radius}" data-word="${word}" data-font-size="${fontSize}">
+        <circle class="graph-node" cx="${node.x}" cy="${node.y}" r="${radius}"><title>${tooltip}</title></circle>
+        <text class="graph-label" x="${node.x}" y="${node.y}" text-anchor="middle" dominant-baseline="middle" style="display: none; font-size: ${fontSize}px">${word}</text>
+      </g>`;
+    })
+    .join('');
+}
+
+function renderGraphScene(graph: WordGraph): string {
+  if (graph.nodes.length === 0) {
+    return '<p class="coming-soon">Not enough word data yet &mdash; keep typing and words used together will show up here.</p>';
+  }
+  const layout = computeGraphLayout(graph.nodes, graph.edges, { width: GRAPH_WIDTH, height: GRAPH_HEIGHT });
+  return `
+    <p class="panel-caption">Words you use together &mdash; node size is frequency, scroll to zoom, drag to pan.</p>
+    <svg id="graph-svg" width="${GRAPH_WIDTH}" height="${GRAPH_HEIGHT}" viewBox="0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}">
+      <g id="graph-viewport">
+        ${renderGraphEdges(layout)}
+        ${renderGraphNodes(layout)}
+      </g>
+    </svg>`;
+}
+
 export interface DashboardData {
   topWords: WordCount[];
   topWordsNoStopWords: WordCount[];
   topCharacters: WordCount[];
   topCharactersNoSpace: WordCount[];
   struggleWords: StruggleWord[];
+  wordGraph: WordGraph;
 }
 
 export function renderDashboardPage(data: DashboardData): string {
@@ -256,6 +316,19 @@ export function renderDashboardPage(data: DashboardData): string {
   }
   .bar-struggle:hover {
     fill-opacity: 0.75;
+  }
+  .graph-node {
+    fill: var(--primary-strong);
+    stroke: var(--text);
+    stroke-width: 1.5;
+  }
+  .graph-edge {
+    stroke: var(--primary);
+  }
+  .graph-label {
+    fill: var(--text);
+    font-family: var(--font-sans);
+    pointer-events: none;
   }
   .wheel {
     position: fixed;
@@ -413,6 +486,9 @@ export function renderDashboardPage(data: DashboardData): string {
   <div class="tab-panel" data-tab="Pace" style="display: none">
     <p class="coming-soon">Pace view &mdash; coming soon.</p>
   </div>
+  <div class="tab-panel" data-tab="Graph" style="display: none">
+    ${renderGraphScene(data.wordGraph)}
+  </div>
   <div class="wheel" role="button" tabindex="0" aria-label="Click the left or right side, or press an arrow key, to spin between dashboards">
     ${renderSpokes()}
   </div>
@@ -540,6 +616,86 @@ export function renderDashboardPage(data: DashboardData): string {
 
       hideSpaceCheckbox.addEventListener('change', render);
       hideStopwordsCheckbox.addEventListener('change', render);
+    })();
+
+    (function () {
+      var svg = document.getElementById('graph-svg');
+      if (!svg) return;
+      var viewport = document.getElementById('graph-viewport');
+      var nodeGroups = Array.prototype.slice.call(document.querySelectorAll('.graph-node-group'));
+      var MIN_SCALE = 0.5;
+      var MAX_SCALE = 4;
+      var CHAR_WIDTH_RATIO = 0.6; // average glyph width as a fraction of font-size
+      var scale = 1;
+      var translateX = 0;
+      var translateY = 0;
+      var dragging = false;
+      var dragStart = null;
+      var dragOrigin = null;
+
+      function applyTransform() {
+        viewport.setAttribute('transform', 'translate(' + translateX + ',' + translateY + ') scale(' + scale + ')');
+      }
+
+      function svgPoint(clientX, clientY) {
+        var pt = svg.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        var ctm = svg.getScreenCTM();
+        return pt.matrixTransform(ctm.inverse());
+      }
+
+      function updateLabelVisibility() {
+        nodeGroups.forEach(function (group) {
+          var radius = parseFloat(group.getAttribute('data-radius'));
+          var fontSize = parseFloat(group.getAttribute('data-font-size'));
+          var word = group.getAttribute('data-word');
+          var onScreenRadius = radius * scale;
+          var estimatedTextWidth = word.length * fontSize * CHAR_WIDTH_RATIO;
+          var label = group.querySelector('.graph-label');
+          label.style.display = onScreenRadius * 2 >= estimatedTextWidth ? 'block' : 'none';
+        });
+      }
+
+      svg.addEventListener(
+        'wheel',
+        function (event) {
+          event.preventDefault();
+          var point = svgPoint(event.clientX, event.clientY);
+          var worldX = (point.x - translateX) / scale;
+          var worldY = (point.y - translateY) / scale;
+          var factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
+          var newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
+          translateX = point.x - worldX * newScale;
+          translateY = point.y - worldY * newScale;
+          scale = newScale;
+          applyTransform();
+          updateLabelVisibility();
+        },
+        { passive: false },
+      );
+
+      svg.addEventListener('mousedown', function (event) {
+        dragging = true;
+        dragStart = { x: event.clientX, y: event.clientY };
+        dragOrigin = { x: translateX, y: translateY };
+      });
+
+      window.addEventListener('mousemove', function (event) {
+        if (!dragging) return;
+        var start = svgPoint(dragStart.x, dragStart.y);
+        var current = svgPoint(event.clientX, event.clientY);
+        translateX = dragOrigin.x + (current.x - start.x);
+        translateY = dragOrigin.y + (current.y - start.y);
+        applyTransform();
+      });
+
+      window.addEventListener('mouseup', function () {
+        dragging = false;
+      });
+
+      applyTransform();
+      updateLabelVisibility();
     })();
   </script>
 </body>
