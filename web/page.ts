@@ -33,6 +33,8 @@ function renderGridlines(yAxisTicks: number[], topTick: number): string {
 }
 
 const WHEEL_TABS = ['Insights', 'Struggle', 'Sessions', 'Pace'];
+const WHEEL_SIZE = 520;
+const WHEEL_BOTTOM_OFFSET = -340;
 const SPOKE_RADIUS = 210;
 
 function renderSpokes(): string {
@@ -135,31 +137,68 @@ export function renderDashboardPage(data: DashboardData): string {
 <head>
 <meta charset="UTF-8" />
 <title>Keystroke Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;600&family=Fira+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
 <style>
   :root {
     color-scheme: dark;
+    --bg: #0b0f1a;
+    --surface: #131a2c;
+    --border: rgba(255, 255, 255, 0.1);
+    --text: #e7ecf6;
+    --text-muted: #8993ac;
+    --primary: #6e93dd;
+    --primary-strong: #3e63b0;
+    --accent: #d98e2b;
+    --radius: 6px;
+    --font-mono: 'Fira Code', 'Cascadia Code', Consolas, monospace;
+    --font-sans: 'Fira Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
   body {
     margin: 0;
     min-height: 100vh;
     display: flex;
     flex-direction: column;
-    background: linear-gradient(180deg, #0b1130 0%, #17224a 100%);
-    font-family: 'Segoe UI', Tahoma, sans-serif;
-    color: #b9c9ea;
+    background: var(--bg);
+    font-family: var(--font-sans);
+    color: var(--text);
     overflow-x: hidden;
   }
   .header-row {
     display: flex;
-    align-items: flex-start;
+    align-items: baseline;
     justify-content: space-between;
-    padding: 28px 36px 0;
+    padding: 28px 36px 20px;
+    border-bottom: 1px solid var(--border);
   }
   .title {
-    font-size: 28px;
+    font-family: var(--font-mono);
+    font-size: 22px;
     font-weight: 600;
-    color: #a9c6f5;
-    text-shadow: 0 0 12px rgba(140, 180, 255, 0.8);
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+  .title::after {
+    content: '';
+    display: inline-block;
+    width: 9px;
+    height: 1.1em;
+    margin-left: 4px;
+    background: var(--primary);
+    vertical-align: -0.15em;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .title::after {
+      animation: caret-blink 1.1s step-end infinite;
+    }
+  }
+  @keyframes caret-blink {
+    50% { opacity: 0; }
+  }
+  .header-meta {
+    font-size: 13px;
+    color: var(--text-muted);
   }
   .tab-panel {
     flex: 1;
@@ -173,69 +212,68 @@ export function renderDashboardPage(data: DashboardData): string {
   }
   .panel-caption {
     margin: 0 0 8px;
-    color: #7f93c2;
+    color: var(--text-muted);
     font-size: 12px;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.3px;
   }
   .coming-soon {
-    color: #6f82ac;
-    font-size: 15px;
+    color: var(--text-muted);
+    font-size: 14px;
+    padding: 14px 20px;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
   }
   svg {
     width: min(1150px, 92vw);
     height: auto;
   }
   .gridline {
-    stroke: rgba(255, 255, 255, 0.12);
+    stroke: var(--border);
     stroke-width: 1;
   }
   .axis-label {
-    fill: #7f93c2;
+    fill: var(--text-muted);
+    font-family: var(--font-sans);
     font-size: 11px;
   }
   .word-label {
-    fill: #b9c9ea;
+    fill: var(--text);
+    font-family: var(--font-sans);
     font-size: 12px;
   }
   .bar {
-    fill: url(#barGradient);
+    fill: var(--primary);
+    cursor: pointer;
+    transition: fill-opacity 150ms ease;
+  }
+  .bar:hover {
+    fill-opacity: 0.75;
   }
   .bar-struggle {
-    fill: url(#struggleBarGradient);
+    fill: var(--accent);
+    cursor: pointer;
+    transition: fill-opacity 150ms ease;
   }
-  .icon-row {
-    display: flex;
-    gap: 10px;
-  }
-  .icon-chip {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 14px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
-    color: #b9c9ea;
-    font-size: 12px;
+  .bar-struggle:hover {
+    fill-opacity: 0.75;
   }
   .wheel {
     position: fixed;
-    bottom: -340px;
+    bottom: ${WHEEL_BOTTOM_OFFSET}px;
     left: 50%;
-    width: 520px;
-    height: 520px;
+    width: ${WHEEL_SIZE}px;
+    height: ${WHEEL_SIZE}px;
     border-radius: 50%;
-    border: 2px solid rgba(160, 190, 255, 0.4);
-    box-shadow: 0 -16px 60px rgba(120, 160, 255, 0.4);
-    background: radial-gradient(circle at 50% 32%, rgba(50, 75, 150, 0.35), transparent 70%);
+    border: 1px solid var(--border);
+    background: var(--surface);
     cursor: pointer;
     transform: translateX(-50%) rotate(var(--wheel-rotation, 0deg));
   }
   .wheel:hover {
-    border-color: rgba(190, 215, 255, 0.65);
-    box-shadow: 0 -16px 65px rgba(140, 180, 255, 0.55);
+    border-color: var(--primary);
   }
   .wheel:focus-visible {
-    outline: 2px solid #a9c6f5;
+    outline: 2px solid var(--primary);
     outline-offset: 4px;
   }
   .spoke {
@@ -248,12 +286,12 @@ export function renderDashboardPage(data: DashboardData): string {
   .spoke-label {
     position: absolute;
     transform: translate(-50%, -50%);
-    font-size: 16px;
-    font-weight: 600;
-    letter-spacing: 2px;
+    font-family: var(--font-sans);
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 1px;
     text-transform: uppercase;
-    color: #dbe6ff;
-    text-shadow: 0 0 10px rgba(180, 205, 255, 0.9);
+    color: var(--text);
     white-space: nowrap;
   }
   @media (prefers-reduced-motion: no-preference) {
@@ -264,14 +302,13 @@ export function renderDashboardPage(data: DashboardData): string {
       transition: opacity 700ms ease;
     }
   }
-  .wheel-star {
+  .wheel-hint {
     position: fixed;
-    bottom: 8px;
+    bottom: 16px;
     left: 50%;
     transform: translateX(-50%);
-    font-size: 26px;
-    color: #dbe6ff;
-    text-shadow: 0 0 10px rgba(180, 205, 255, 0.9);
+    font-size: 12px;
+    color: var(--text-muted);
   }
   .chart-controls {
     position: fixed;
@@ -280,43 +317,44 @@ export function renderDashboardPage(data: DashboardData): string {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 10px;
+    gap: 12px;
   }
   .segmented {
     display: flex;
-    gap: 2px;
-    padding: 4px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
+    gap: 16px;
   }
   .segment {
     border: none;
+    border-bottom: 2px solid transparent;
     background: transparent;
-    color: #8ea1cc;
+    color: var(--text-muted);
     font: inherit;
     font-size: 12px;
-    padding: 7px 14px;
-    border-radius: 999px;
+    padding: 6px 2px;
     cursor: pointer;
+    transition: color 150ms ease, border-color 150ms ease;
+  }
+  .segment:hover {
+    color: var(--text);
   }
   .segment.active {
-    background: rgba(159, 192, 255, 0.25);
-    color: #dbe6ff;
+    color: var(--text);
+    border-bottom-color: var(--primary);
   }
   .segment:focus-visible {
-    outline: 2px solid #a9c6f5;
+    outline: 2px solid var(--primary);
     outline-offset: 2px;
   }
   .hide-space-toggle {
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 7px 14px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
-    color: #b9c9ea;
+    color: var(--text-muted);
     font-size: 12px;
     cursor: pointer;
+  }
+  .hide-space-toggle input {
+    accent-color: var(--primary);
   }
   .chart-controls[data-mode='words'] .hide-space-toggle {
     display: none;
@@ -329,19 +367,10 @@ export function renderDashboardPage(data: DashboardData): string {
 <body>
   <div class="header-row">
     <div class="title">Keystroke</div>
-    <div class="icon-row">
-      <div class="icon-chip">&#128197; All time</div>
-      <div class="icon-chip">&#128200;</div>
-    </div>
+    <div class="header-meta">All time</div>
   </div>
   <div class="tab-panel" data-tab="Insights">
     <svg width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
-      <defs>
-        <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#9fc0ff" />
-          <stop offset="100%" stop-color="#4f74c7" />
-        </linearGradient>
-      </defs>
       ${renderChartScenesForDataset('words', data.topWords, true)}
       ${renderChartScenesForDataset('words-no-stopwords', data.topWordsNoStopWords, false)}
       ${renderChartScenesForDataset('characters', data.topCharacters, false)}
@@ -373,12 +402,6 @@ export function renderDashboardPage(data: DashboardData): string {
       data.struggleWords.length > 0
         ? `<p class="panel-caption">Struggle score &mdash; timing + backspaces, 0&ndash;100. Hover a bar for the raw numbers.</p>
     <svg width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
-      <defs>
-        <linearGradient id="struggleBarGradient" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#9fc0ff" />
-          <stop offset="100%" stop-color="#4f74c7" />
-        </linearGradient>
-      </defs>
       ${renderStruggleScene(data.struggleWords)}
     </svg>`
         : `<p class="coming-soon">Not enough repeated words yet &mdash; a word needs to be typed at least twice before it can be scored.</p>`
@@ -390,10 +413,10 @@ export function renderDashboardPage(data: DashboardData): string {
   <div class="tab-panel" data-tab="Pace" style="display: none">
     <p class="coming-soon">Pace view &mdash; coming soon.</p>
   </div>
-  <div class="wheel" role="button" tabindex="0" aria-label="Spin to switch dashboards">
+  <div class="wheel" role="button" tabindex="0" aria-label="Click the left or right side, or press an arrow key, to spin between dashboards">
     ${renderSpokes()}
   </div>
-  <div class="wheel-star">&#10022;</div>
+  <div class="wheel-hint">Click either side to switch views</div>
   <script>
     (function () {
       var TAB_NAMES = ${JSON.stringify(WHEEL_TABS)};
@@ -430,10 +453,10 @@ export function renderDashboardPage(data: DashboardData): string {
         });
       }
 
-      function spin() {
+      function spin(direction) {
         if (spinning) return;
         spinning = true;
-        rotation += STEP;
+        rotation += direction * STEP;
         wheel.style.setProperty('--wheel-rotation', rotation + 'deg');
         updateOpacities();
         setTimeout(function () {
@@ -446,11 +469,18 @@ export function renderDashboardPage(data: DashboardData): string {
 
       updateOpacities();
       updatePanels();
-      wheel.addEventListener('click', spin);
+      wheel.addEventListener('click', function (event) {
+        var rect = wheel.getBoundingClientRect();
+        var center = rect.left + rect.width / 2;
+        spin(event.clientX >= center ? 1 : -1);
+      });
       wheel.addEventListener('keydown', function (event) {
-        if (event.key === 'Enter' || event.key === ' ') {
+        if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowRight') {
           event.preventDefault();
-          spin();
+          spin(1);
+        } else if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          spin(-1);
         }
       });
     })();

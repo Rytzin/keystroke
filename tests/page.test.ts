@@ -29,7 +29,7 @@ test('renderDashboardPage renders a complete HTML document with the title and on
   assert.match(words10Scene, />and</);
 });
 
-test('renderDashboardPage renders the inert "All time" and chart-toggle placeholders', () => {
+test('renderDashboardPage renders the "All time" header metadata', () => {
   const html = renderDashboardPage({
     topWords: [{ word: 'the', count: 10 }],
     topWordsNoStopWords: [],
@@ -38,7 +38,7 @@ test('renderDashboardPage renders the inert "All time" and chart-toggle placehol
     struggleWords: [],
   });
   assert.match(html, /All time/);
-  assert.match(html, /class="icon-chip"/);
+  assert.match(html, /class="header-meta"/);
 });
 
 test('renderDashboardPage escapes special characters in word labels', () => {
@@ -199,11 +199,10 @@ test('renderDashboardPage renders struggle words as bars with a tooltip of the r
   assert.equal(rectCount, 2);
 });
 
-// Regression guard: the Insights and Struggle tabs each render their own
-// <svg><defs><linearGradient>, and a duplicate id across the two left the
-// Struggle bars' fill unresolvable (and invisible) even though the markup
-// and geometry were otherwise correct — HTML ids must be document-unique.
-test('renderDashboardPage never reuses a <linearGradient> id across the page', () => {
+// Regression guard: bar fills are plain CSS custom properties (--primary,
+// --accent), not per-scene <linearGradient> ids — so the Insights and
+// Struggle tabs can never collide the way duplicate gradient ids once did.
+test('renderDashboardPage colors word bars and struggle bars with distinct, non-gradient fills', () => {
   const html = renderDashboardPage({
     topWords: [{ word: 'the', count: 10 }],
     topWordsNoStopWords: [],
@@ -211,9 +210,9 @@ test('renderDashboardPage never reuses a <linearGradient> id across the page', (
     topCharactersNoSpace: [],
     struggleWords: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }],
   });
-  const gradientIds = [...html.matchAll(/<linearGradient id="([^"]+)"/g)].map((m) => m[1]);
-  assert.ok(gradientIds.length >= 2);
-  assert.equal(new Set(gradientIds).size, gradientIds.length, 'gradient ids must be unique across the whole page');
+  assert.match(html, /\.bar\s*\{[^}]*fill:\s*var\(--primary\)/);
+  assert.match(html, /\.bar-struggle\s*\{[^}]*fill:\s*var\(--accent\)/);
+  assert.equal(html.includes('<linearGradient'), false);
 });
 
 test('renderDashboardPage shows an empty-state message when there are no eligible struggle words', () => {
