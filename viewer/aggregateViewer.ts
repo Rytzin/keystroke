@@ -4,6 +4,7 @@ import { readSessionFile } from './sessionReader';
 import { keycodeName, SPACE_KEYCODE } from './keycodeNames';
 import { extractWordInstances, countWords, topWords, type WordCount, type WordInstance } from './wordStats';
 import { computeStruggleWords, type StruggleWord } from './struggleWords';
+import { STOP_WORDS } from './stopWords';
 
 export function listSessionFiles(dir: string): string[] {
   let names: string[];
@@ -31,6 +32,7 @@ export interface AggregateSummary {
   topKeycodes: Array<{ keycode: number; count: number }>;
   topKeycodesNoSpace: Array<{ keycode: number; count: number }>;
   topWords: WordCount[];
+  topWordsNoStopWords: WordCount[];
   struggleWords: StruggleWord[];
 }
 
@@ -46,7 +48,15 @@ function topNKeycodes(
     .map(([keycode, count]) => ({ keycode, count }));
 }
 
-export function buildAggregateSummary(filePaths: string[]): AggregateSummary {
+export interface BuildAggregateSummaryOptions {
+  topLimit?: number;
+}
+
+export function buildAggregateSummary(
+  filePaths: string[],
+  options: BuildAggregateSummaryOptions = {},
+): AggregateSummary {
+  const topLimit = options.topLimit ?? 10;
   let earliestStartMs: number | null = null;
   let latestStartMs: number | null = null;
   let totalEvents = 0;
@@ -94,9 +104,10 @@ export function buildAggregateSummary(filePaths: string[]): AggregateSummary {
     totalEvents,
     totalKeyPresses,
     totalRepeats,
-    topKeycodes: topNKeycodes(keycodeCounts, 10),
-    topKeycodesNoSpace: topNKeycodes(keycodeCounts, 10, new Set([SPACE_KEYCODE])),
-    topWords: topWords(wordCounts),
+    topKeycodes: topNKeycodes(keycodeCounts, topLimit),
+    topKeycodesNoSpace: topNKeycodes(keycodeCounts, topLimit, new Set([SPACE_KEYCODE])),
+    topWords: topWords(wordCounts, topLimit),
+    topWordsNoStopWords: topWords(wordCounts, topLimit, STOP_WORDS),
     struggleWords: computeStruggleWords(wordInstances),
   };
 }

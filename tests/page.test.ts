@@ -9,6 +9,7 @@ test('renderDashboardPage renders a complete HTML document with the title and on
       { word: 'or', count: 400 },
       { word: 'and', count: 300 },
     ],
+    topWordsNoStopWords: [],
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [],
@@ -19,17 +20,19 @@ test('renderDashboardPage renders a complete HTML document with the title and on
   assert.match(html, /Keystroke/);
   assert.match(html, />Insights</);
 
-  const rectCount = (html.match(/<rect class="bar"/g) ?? []).length;
+  const words10Scene = html.match(/data-scene="words-10"[\s\S]*?<\/g>/)?.[0] ?? '';
+  const rectCount = (words10Scene.match(/<rect class="bar"/g) ?? []).length;
   assert.equal(rectCount, 3);
 
-  assert.match(html, />the</);
-  assert.match(html, />or</);
-  assert.match(html, />and</);
+  assert.match(words10Scene, />the</);
+  assert.match(words10Scene, />or</);
+  assert.match(words10Scene, />and</);
 });
 
 test('renderDashboardPage renders the inert "All time" and chart-toggle placeholders', () => {
   const html = renderDashboardPage({
     topWords: [{ word: 'the', count: 10 }],
+    topWordsNoStopWords: [],
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [],
@@ -41,6 +44,7 @@ test('renderDashboardPage renders the inert "All time" and chart-toggle placehol
 test('renderDashboardPage escapes special characters in word labels', () => {
   const html = renderDashboardPage({
     topWords: [{ word: '<script>&"', count: 5 }],
+    topWordsNoStopWords: [],
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [],
@@ -50,15 +54,58 @@ test('renderDashboardPage escapes special characters in word labels', () => {
 });
 
 test('renderDashboardPage handles an empty word list without throwing', () => {
-  const html = renderDashboardPage({ topWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
+  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
   assert.match(html, /<!DOCTYPE html>/i);
   const rectCount = (html.match(/<rect class="bar"/g) ?? []).length;
   assert.equal(rectCount, 0);
 });
 
+test('renderDashboardPage renders separate 10/25/50 scenes per dataset, slicing from the given data', () => {
+  const topWords = Array.from({ length: 15 }, (_, i) => ({ word: `word${i}`, count: 100 - i }));
+  const html = renderDashboardPage({ topWords, topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
+
+  const countBars = (sceneId: string): number => {
+    const scene = html.match(new RegExp(`data-scene="${sceneId}"[\\s\\S]*?</g>`))?.[0] ?? '';
+    return (scene.match(/<rect class="bar"/g) ?? []).length;
+  };
+
+  assert.equal(countBars('words-10'), 10);
+  assert.equal(countBars('words-25'), 15);
+  assert.equal(countBars('words-50'), 15);
+});
+
+test('renderDashboardPage shows word labels only on the 10-item scene; 25/50 scenes drop labels and add hover tooltips', () => {
+  const topWords = Array.from({ length: 12 }, (_, i) => ({ word: `word${i}`, count: 100 - i }));
+  const html = renderDashboardPage({ topWords, topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
+
+  const scene = (sceneId: string): string => html.match(new RegExp(`data-scene="${sceneId}"[\\s\\S]*?</g>`))?.[0] ?? '';
+
+  assert.match(scene('words-10'), /class="word-label"[\s\S]*?>word0</);
+
+  const scene25 = scene('words-25');
+  assert.doesNotMatch(scene25, /class="word-label"/);
+  assert.match(scene25, /<title>word0: 100<\/title>/);
+});
+
+test('renderDashboardPage renders a Top: 10/25/50 segmented control, defaulting to 10', () => {
+  const html = renderDashboardPage({
+    topWords: [{ word: 'the', count: 10 }],
+    topWordsNoStopWords: [],
+    topCharacters: [],
+    topCharactersNoSpace: [],
+    struggleWords: [],
+  });
+  assert.match(html, /data-topn-button="10"/);
+  assert.match(html, /data-topn-button="25"/);
+  assert.match(html, /data-topn-button="50"/);
+  const activeButton = html.match(/<button[^>]*data-topn-button="10"[^>]*>/)?.[0] ?? '';
+  assert.match(activeButton, /class="segment active"/);
+});
+
 test('renderDashboardPage renders the Words/Characters toggle and a "hide space" option', () => {
   const html = renderDashboardPage({
     topWords: [{ word: 'the', count: 10 }],
+    topWordsNoStopWords: [],
     topCharacters: [{ word: 'Space', count: 50 }],
     topCharactersNoSpace: [],
     struggleWords: [],
@@ -69,9 +116,43 @@ test('renderDashboardPage renders the Words/Characters toggle and a "hide space"
   assert.match(html, /class="hide-space-checkbox"/);
 });
 
+test('renderDashboardPage renders a "hide stop words" option that only shows in Words mode', () => {
+  const html = renderDashboardPage({
+    topWords: [{ word: 'the', count: 10 }],
+    topWordsNoStopWords: [],
+    topCharacters: [],
+    topCharactersNoSpace: [],
+    struggleWords: [],
+  });
+  assert.match(html, /class="hide-stopwords-checkbox"/);
+  assert.match(html, /chart-controls\[data-mode='characters'\] \.hide-stopwords-toggle/);
+});
+
+test('renderDashboardPage renders topWordsNoStopWords as its own chart scene, separate from topWords', () => {
+  const html = renderDashboardPage({
+    topWords: [
+      { word: 'the', count: 50 },
+      { word: 'hi', count: 10 },
+    ],
+    topWordsNoStopWords: [{ word: 'hi', count: 10 }],
+    topCharacters: [],
+    topCharactersNoSpace: [],
+    struggleWords: [],
+  });
+
+  const wordsScene = html.match(/data-scene="words-10"[\s\S]*?<\/g>/)?.[0] ?? '';
+  const noStopwordsScene = html.match(/data-scene="words-no-stopwords-10"[\s\S]*?<\/g>/)?.[0] ?? '';
+
+  assert.match(wordsScene, />the</);
+  assert.match(wordsScene, />hi</);
+  assert.doesNotMatch(noStopwordsScene, />the</);
+  assert.match(noStopwordsScene, />hi</);
+});
+
 test('renderDashboardPage renders words, characters, and characters-no-space as separate chart scenes', () => {
   const html = renderDashboardPage({
     topWords: [{ word: 'the', count: 10 }],
+    topWordsNoStopWords: [],
     topCharacters: [
       { word: 'Space', count: 50 },
       { word: 'E', count: 20 },
@@ -80,9 +161,9 @@ test('renderDashboardPage renders words, characters, and characters-no-space as 
     struggleWords: [],
   });
 
-  const wordsScene = html.match(/data-scene="words"[\s\S]*?<\/g>/)?.[0] ?? '';
-  const charactersScene = html.match(/data-scene="characters"[\s\S]*?<\/g>/)?.[0] ?? '';
-  const noSpaceScene = html.match(/data-scene="characters-no-space"[\s\S]*?<\/g>/)?.[0] ?? '';
+  const wordsScene = html.match(/data-scene="words-10"[\s\S]*?<\/g>/)?.[0] ?? '';
+  const charactersScene = html.match(/data-scene="characters-10"[\s\S]*?<\/g>/)?.[0] ?? '';
+  const noSpaceScene = html.match(/data-scene="characters-no-space-10"[\s\S]*?<\/g>/)?.[0] ?? '';
 
   assert.match(wordsScene, />the</);
   assert.match(charactersScene, />Space</);
@@ -92,13 +173,14 @@ test('renderDashboardPage renders words, characters, and characters-no-space as 
 });
 
 test('renderDashboardPage includes a "Struggle" wheel tab', () => {
-  const html = renderDashboardPage({ topWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
+  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
   assert.match(html, /data-angle="90">Struggle</);
 });
 
 test('renderDashboardPage renders struggle words as bars with a tooltip of the raw timing/backspace numbers', () => {
   const html = renderDashboardPage({
     topWords: [],
+    topWordsNoStopWords: [],
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [
@@ -124,6 +206,7 @@ test('renderDashboardPage renders struggle words as bars with a tooltip of the r
 test('renderDashboardPage never reuses a <linearGradient> id across the page', () => {
   const html = renderDashboardPage({
     topWords: [{ word: 'the', count: 10 }],
+    topWordsNoStopWords: [],
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }],
@@ -134,6 +217,6 @@ test('renderDashboardPage never reuses a <linearGradient> id across the page', (
 });
 
 test('renderDashboardPage shows an empty-state message when there are no eligible struggle words', () => {
-  const html = renderDashboardPage({ topWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
+  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [] });
   assert.match(html, /Not enough repeated words yet/);
 });

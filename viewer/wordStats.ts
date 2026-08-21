@@ -96,8 +96,9 @@ export interface WordCount {
   count: number;
 }
 
-export function topWords(counts: Map<string, number>, limit = 10): WordCount[] {
+export function topWords(counts: Map<string, number>, limit = 10, exclude: Set<string> = new Set()): WordCount[] {
   return [...counts.entries()]
+    .filter(([word]) => !exclude.has(word))
     .sort((a, b) => b[1] - a[1])
     .slice(0, limit)
     .map(([word, count]) => ({ word, count }));

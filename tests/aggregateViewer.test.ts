@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { encodeHeader, encodeEvent, type KeyEventRecord } from '../src/binaryFormat';
 import { listSessionFiles, buildAggregateSummary, formatAggregateSummary } from '../viewer/aggregateViewer';
+import { STOP_WORDS } from '../viewer/stopWords';
 
 function writeSessionFile(dir: string, name: string, startEpochMs: number, events: KeyEventRecord[]): string {
   const filePath = join(dir, name);
@@ -203,6 +204,97 @@ test('buildAggregateSummary computes struggleWords from per-word timing and back
   }
 });
 
+test('buildAggregateSummary excludes stop words from topWordsNoStopWords but not topWords', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs: 0,
+    });
+    const T = 0x14;
+    const H = 0x23;
+    const E = 0x12;
+    const I = 0x17;
+    const SPACE = 0x0039;
+
+    // "the the hi hi"
+    const file = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+      down(T),
+      down(H),
+      down(E),
+      down(SPACE),
+      down(T),
+      down(H),
+      down(E),
+      down(SPACE),
+      down(H),
+      down(I),
+      down(SPACE),
+      down(H),
+      down(I),
+      down(SPACE),
+    ]);
+
+    const summary = buildAggregateSummary([file]);
+    assert.deepEqual(summary.topWords[0], { word: 'the', count: 2 });
+    assert.equal(
+      summary.topWordsNoStopWords.some((entry) => entry.word === 'the'),
+      false,
+    );
+    assert.deepEqual(summary.topWordsNoStopWords[0], { word: 'hi', count: 2 });
+    assert.equal(STOP_WORDS.has('the'), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildAggregateSummary accepts a topLimit option to widen topWords/topKeycodes beyond the default 10', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs: 0,
+    });
+
+    // 12 distinct single-letter "words" (each its own keycode + a
+    // trailing space), so both the word list and the keycode list have
+    // more than 10 distinct entries to slice from.
+    const letters = [0x1e, 0x30, 0x2e, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26];
+    const SPACE = 0x0039;
+    const events: KeyEventRecord[] = [];
+    for (const letter of letters) {
+      events.push(down(letter), down(SPACE));
+    }
+    const file = writeSessionFile(dir, '20260101T000000.klog', 1000, events);
+
+    const defaultSummary = buildAggregateSummary([file]);
+    assert.equal(defaultSummary.topWords.length, 10);
+    assert.equal(defaultSummary.topKeycodes.length, 10);
+
+    const widened = buildAggregateSummary([file], { topLimit: 50 });
+    assert.equal(widened.topWords.length, 12);
+    assert.equal(widened.topKeycodes.length, 13); // 12 letters + the space key
+    assert.equal(widened.topKeycodesNoSpace.length, 12);
+    // "a" and "i" are single-letter stop words among the 12; the rest (b,
+    // c, d, e, f, g, h, j, k, l) are not.
+    assert.equal(widened.topWordsNoStopWords.length, 10);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('formatAggregateSummary renders a readable summary with date range, top keys, and top words', () => {
   const summary = {
     sessionCount: 2,
@@ -214,6 +306,7 @@ test('formatAggregateSummary renders a readable summary with date range, top key
     topKeycodes: [{ keycode: 0x001e, count: 2 }],
     topKeycodesNoSpace: [{ keycode: 0x001e, count: 2 }],
     topWords: [{ word: 'hi', count: 3 }],
+    topWordsNoStopWords: [{ word: 'hi', count: 3 }],
     struggleWords: [],
   };
   const text = formatAggregateSummary(summary);
@@ -237,6 +330,7 @@ test('formatAggregateSummary omits date range and word section when there are no
     topKeycodes: [],
     topKeycodesNoSpace: [],
     topWords: [],
+    topWordsNoStopWords: [],
     struggleWords: [],
   };
   const text = formatAggregateSummary(summary);

@@ -46,29 +46,46 @@ function renderSpokes(): string {
   }).join('');
 }
 
-function renderBars(layout: ReturnType<typeof computeChartLayout>): string {
+function renderBars(layout: ReturnType<typeof computeChartLayout>, showLabels: boolean): string {
   return layout.bars
     .map((bar) => {
       const x = MARGIN_LEFT + bar.x;
       const y = MARGIN_TOP + bar.y;
       const labelX = x + bar.width / 2;
       const labelY = MARGIN_TOP + CHART_HEIGHT + 15;
-      return `
+      if (showLabels) {
+        return `
         <rect class="bar" x="${x}" y="${y}" width="${bar.width}" height="${bar.height}" rx="3" />
         <text class="word-label" x="${labelX}" y="${labelY}" text-anchor="end"
               transform="rotate(-45 ${labelX} ${labelY})">${escapeXml(bar.word)}</text>`;
+      }
+      const tooltip = escapeXml(`${bar.word}: ${bar.count}`);
+      return `
+        <rect class="bar" x="${x}" y="${y}" width="${bar.width}" height="${bar.height}" rx="3">
+          <title>${tooltip}</title>
+        </rect>`;
     })
     .join('');
 }
 
+const TOP_N_OPTIONS = [10, 25, 50] as const;
+const LABELED_TOP_N = 10;
+
 function renderChartScene(sceneId: string, entries: WordCount[], visibleByDefault: boolean): string {
   const layout = computeChartLayout(entries, { chartWidth: CHART_WIDTH, chartHeight: CHART_HEIGHT });
   const topTick = layout.yAxisTicks[layout.yAxisTicks.length - 1];
+  const showLabels = sceneId.endsWith(`-${LABELED_TOP_N}`);
   return `
       <g class="chart-scene" data-scene="${sceneId}" style="display: ${visibleByDefault ? 'block' : 'none'}">
         ${renderGridlines(layout.yAxisTicks, topTick)}
-        ${renderBars(layout)}
+        ${renderBars(layout, showLabels)}
       </g>`;
+}
+
+function renderChartScenesForDataset(datasetId: string, entries: WordCount[], visibleByDefault: boolean): string {
+  return TOP_N_OPTIONS.map((n) =>
+    renderChartScene(`${datasetId}-${n}`, entries.slice(0, n), visibleByDefault && n === LABELED_TOP_N),
+  ).join('');
 }
 
 function renderStruggleBars(layout: ReturnType<typeof computeChartLayout>, words: StruggleWord[]): string {
@@ -106,6 +123,7 @@ function renderStruggleScene(words: StruggleWord[]): string {
 
 export interface DashboardData {
   topWords: WordCount[];
+  topWordsNoStopWords: WordCount[];
   topCharacters: WordCount[];
   topCharactersNoSpace: WordCount[];
   struggleWords: StruggleWord[];
@@ -303,6 +321,9 @@ export function renderDashboardPage(data: DashboardData): string {
   .chart-controls[data-mode='words'] .hide-space-toggle {
     display: none;
   }
+  .chart-controls[data-mode='characters'] .hide-stopwords-toggle {
+    display: none;
+  }
 </style>
 </head>
 <body>
@@ -321,18 +342,29 @@ export function renderDashboardPage(data: DashboardData): string {
           <stop offset="100%" stop-color="#4f74c7" />
         </linearGradient>
       </defs>
-      ${renderChartScene('words', data.topWords, true)}
-      ${renderChartScene('characters', data.topCharacters, false)}
-      ${renderChartScene('characters-no-space', data.topCharactersNoSpace, false)}
+      ${renderChartScenesForDataset('words', data.topWords, true)}
+      ${renderChartScenesForDataset('words-no-stopwords', data.topWordsNoStopWords, false)}
+      ${renderChartScenesForDataset('characters', data.topCharacters, false)}
+      ${renderChartScenesForDataset('characters-no-space', data.topCharactersNoSpace, false)}
     </svg>
-    <div class="chart-controls" data-mode="words">
+    <div class="chart-controls" data-mode="words" data-topn="${LABELED_TOP_N}">
       <div class="segmented" role="group" aria-label="Chart data">
         <button type="button" class="segment active" data-mode-button="words">Words</button>
         <button type="button" class="segment" data-mode-button="characters">Characters</button>
       </div>
+      <div class="segmented" role="group" aria-label="Top N">
+        ${TOP_N_OPTIONS.map(
+          (n) =>
+            `<button type="button" class="segment${n === LABELED_TOP_N ? ' active' : ''}" data-topn-button="${n}">Top ${n}</button>`,
+        ).join('')}
+      </div>
       <label class="hide-space-toggle">
         <input type="checkbox" class="hide-space-checkbox" />
         Hide space
+      </label>
+      <label class="hide-stopwords-toggle">
+        <input type="checkbox" class="hide-stopwords-checkbox" />
+        Hide stop words
       </label>
     </div>
   </div>
@@ -425,17 +457,28 @@ export function renderDashboardPage(data: DashboardData): string {
 
     (function () {
       var controls = document.querySelector('.chart-controls');
-      var segments = Array.prototype.slice.call(document.querySelectorAll('.segment'));
+      var modeButtons = Array.prototype.slice.call(document.querySelectorAll('[data-mode-button]'));
+      var topNButtons = Array.prototype.slice.call(document.querySelectorAll('[data-topn-button]'));
       var hideSpaceCheckbox = document.querySelector('.hide-space-checkbox');
-      var scenes = {
-        words: document.querySelector('[data-scene="words"]'),
-        characters: document.querySelector('[data-scene="characters"]'),
-        'characters-no-space': document.querySelector('[data-scene="characters-no-space"]'),
-      };
+      var hideStopwordsCheckbox = document.querySelector('.hide-stopwords-checkbox');
+      var datasets = ['words', 'words-no-stopwords', 'characters', 'characters-no-space'];
+      var scenes = {};
+      datasets.forEach(function (dataset) {
+        ${JSON.stringify(TOP_N_OPTIONS)}.forEach(function (n) {
+          var key = dataset + '-' + n;
+          scenes[key] = document.querySelector('[data-scene="' + key + '"]');
+        });
+      });
+
+      function activeDataset() {
+        if (controls.getAttribute('data-mode') === 'words') {
+          return hideStopwordsCheckbox.checked ? 'words-no-stopwords' : 'words';
+        }
+        return hideSpaceCheckbox.checked ? 'characters-no-space' : 'characters';
+      }
 
       function activeSceneKey() {
-        if (controls.getAttribute('data-mode') === 'words') return 'words';
-        return hideSpaceCheckbox.checked ? 'characters-no-space' : 'characters';
+        return activeDataset() + '-' + controls.getAttribute('data-topn');
       }
 
       function render() {
@@ -445,10 +488,20 @@ export function renderDashboardPage(data: DashboardData): string {
         });
       }
 
-      segments.forEach(function (button) {
+      modeButtons.forEach(function (button) {
         button.addEventListener('click', function () {
           controls.setAttribute('data-mode', button.getAttribute('data-mode-button'));
-          segments.forEach(function (b) {
+          modeButtons.forEach(function (b) {
+            b.classList.toggle('active', b === button);
+          });
+          render();
+        });
+      });
+
+      topNButtons.forEach(function (button) {
+        button.addEventListener('click', function () {
+          controls.setAttribute('data-topn', button.getAttribute('data-topn-button'));
+          topNButtons.forEach(function (b) {
             b.classList.toggle('active', b === button);
           });
           render();
@@ -456,6 +509,7 @@ export function renderDashboardPage(data: DashboardData): string {
       });
 
       hideSpaceCheckbox.addEventListener('change', render);
+      hideStopwordsCheckbox.addEventListener('change', render);
     })();
   </script>
 </body>

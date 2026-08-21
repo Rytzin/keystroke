@@ -14,9 +14,10 @@ function asWordCounts(keycodes: Array<{ keycode: number; count: number }>): Word
 
 export function buildDashboardHtml(sessionsDir: string): string {
   const files = listSessionFiles(sessionsDir);
-  const summary = buildAggregateSummary(files);
+  const summary = buildAggregateSummary(files, { topLimit: 50 });
   return renderDashboardPage({
     topWords: summary.topWords,
+    topWordsNoStopWords: summary.topWordsNoStopWords,
     topCharacters: asWordCounts(summary.topKeycodes),
     topCharactersNoSpace: asWordCounts(summary.topKeycodesNoSpace),
     struggleWords: summary.struggleWords,

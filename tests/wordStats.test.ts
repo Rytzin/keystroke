@@ -127,3 +127,11 @@ test('countWords and topWords tally and rank word frequency', () => {
   assert.equal(counts.get('bye'), 2);
   assert.deepEqual(topWords(counts, 1), [{ word: 'hi', count: 3 }]);
 });
+
+test('topWords excludes words in the given exclude set, without them displacing kept entries', () => {
+  const counts = countWords(['the', 'the', 'the', 'hi', 'hi', 'bye']);
+  assert.deepEqual(topWords(counts, 2, new Set(['the'])), [
+    { word: 'hi', count: 2 },
+    { word: 'bye', count: 1 },
+  ]);
+});
