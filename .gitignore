@@ -5,3 +5,4 @@ sessions/
 dist/
 *.pid
 *.log
+.aggregate-cache.json

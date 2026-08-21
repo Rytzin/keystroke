@@ -56,8 +56,97 @@ export interface BuildAggregateSummaryOptions {
   wordGraph?: WordGraphOptions;
 }
 
-export function buildAggregateSummary(
-  filePaths: string[],
+// Everything one session file contributes to the aggregate, before it's
+// combined with any other file's contribution. Kept as a separate step (and
+// type) so a cache can store/reuse this per file instead of re-decoding a
+// file's raw events every time — see aggregateCache.ts.
+export interface FileContribution {
+  startEpochMs: number;
+  totalEvents: number;
+  totalKeyPresses: number;
+  totalRepeats: number;
+  keycodeCounts: Map<number, number>;
+  wordCounts: Map<string, number>;
+  edgeCounts: Map<string, number>;
+  wordCountsNoStopWords: Map<string, number>;
+  edgeCountsNoStopWords: Map<string, number>;
+  wordInstances: WordInstance[];
+}
+
+export function computeFileContribution(filePath: string): FileContribution {
+  const { startEpochMs, events } = readSessionFile(filePath);
+  let totalEvents = 0;
+  let totalKeyPresses = 0;
+  let totalRepeats = 0;
+  const keycodeCounts = new Map<number, number>();
+  const wordCounts = new Map<string, number>();
+  const edgeCounts = new Map<string, number>();
+  const wordCountsNoStopWords = new Map<string, number>();
+  const edgeCountsNoStopWords = new Map<string, number>();
+
+  totalEvents += events.length;
+  for (const event of events) {
+    if (event.eventType !== 'down') {
+      continue;
+    }
+    if (event.isRepeat) {
+      totalRepeats += 1;
+      continue;
+    }
+    totalKeyPresses += 1;
+    keycodeCounts.set(event.keycode, (keycodeCounts.get(event.keycode) ?? 0) + 1);
+  }
+
+  // A word (and a struggle-timing instance) can't span a session
+  // boundary — a new file means a fresh app launch, which already
+  // interrupts whatever was mid-word.
+  const instances = extractWordInstances(events);
+  for (const [word, count] of countWords(instances.map((instance) => instance.word))) {
+    wordCounts.set(word, (wordCounts.get(word) ?? 0) + count);
+  }
+  // Co-occurrence edges are counted per-file too — same reasoning as the
+  // comment above: adjacency across a session boundary isn't real.
+  for (const [key, weight] of countAdjacentWordPairs(instances)) {
+    edgeCounts.set(key, (edgeCounts.get(key) ?? 0) + weight);
+  }
+
+  // Stop words are dropped from the sequence *before* adjacency is
+  // computed here (not just filtered out of the result afterward, the
+  // way topWordsNoStopWords does it) — so "fox the dog" links fox and
+  // dog directly. That's the whole point of hiding stop words on the
+  // graph: two content words either side of a filler word are exactly
+  // the kind of real relationship the raw sequence otherwise buries
+  // under "the"/"to"/"it" connecting to almost everything.
+  const contentInstances = instances.filter((instance) => !STOP_WORDS.has(instance.word));
+  for (const [word, count] of countWords(contentInstances.map((instance) => instance.word))) {
+    wordCountsNoStopWords.set(word, (wordCountsNoStopWords.get(word) ?? 0) + count);
+  }
+  for (const [key, weight] of countAdjacentWordPairs(contentInstances)) {
+    edgeCountsNoStopWords.set(key, (edgeCountsNoStopWords.get(key) ?? 0) + weight);
+  }
+
+  return {
+    startEpochMs,
+    totalEvents,
+    totalKeyPresses,
+    totalRepeats,
+    keycodeCounts,
+    wordCounts,
+    edgeCounts,
+    wordCountsNoStopWords,
+    edgeCountsNoStopWords,
+    wordInstances: instances,
+  };
+}
+
+function addCounts<K>(target: Map<K, number>, source: Map<K, number>): void {
+  for (const [key, count] of source) {
+    target.set(key, (target.get(key) ?? 0) + count);
+  }
+}
+
+export function mergeContributions(
+  contributions: FileContribution[],
   options: BuildAggregateSummaryOptions = {},
 ): AggregateSummary {
   const topLimit = options.topLimit ?? 10;
@@ -73,59 +162,26 @@ export function buildAggregateSummary(
   const edgeCountsNoStopWords = new Map<string, number>();
   const wordInstances: WordInstance[] = [];
 
-  for (const filePath of filePaths) {
-    const { startEpochMs, events } = readSessionFile(filePath);
-    if (earliestStartMs === null || startEpochMs < earliestStartMs) {
-      earliestStartMs = startEpochMs;
+  for (const contribution of contributions) {
+    if (earliestStartMs === null || contribution.startEpochMs < earliestStartMs) {
+      earliestStartMs = contribution.startEpochMs;
     }
-    if (latestStartMs === null || startEpochMs > latestStartMs) {
-      latestStartMs = startEpochMs;
+    if (latestStartMs === null || contribution.startEpochMs > latestStartMs) {
+      latestStartMs = contribution.startEpochMs;
     }
-    totalEvents += events.length;
-    for (const event of events) {
-      if (event.eventType !== 'down') {
-        continue;
-      }
-      if (event.isRepeat) {
-        totalRepeats += 1;
-        continue;
-      }
-      totalKeyPresses += 1;
-      keycodeCounts.set(event.keycode, (keycodeCounts.get(event.keycode) ?? 0) + 1);
-    }
-
-    // A word (and a struggle-timing instance) can't span a session
-    // boundary — a new file means a fresh app launch, which already
-    // interrupts whatever was mid-word.
-    const instances = extractWordInstances(events);
-    wordInstances.push(...instances);
-    for (const [word, count] of countWords(instances.map((instance) => instance.word))) {
-      wordCounts.set(word, (wordCounts.get(word) ?? 0) + count);
-    }
-    // Co-occurrence edges are counted per-file too — same reasoning as the
-    // comment above: adjacency across a session boundary isn't real.
-    for (const [key, weight] of countAdjacentWordPairs(instances)) {
-      edgeCounts.set(key, (edgeCounts.get(key) ?? 0) + weight);
-    }
-
-    // Stop words are dropped from the sequence *before* adjacency is
-    // computed here (not just filtered out of the result afterward, the
-    // way topWordsNoStopWords does it) — so "fox the dog" links fox and
-    // dog directly. That's the whole point of hiding stop words on the
-    // graph: two content words either side of a filler word are exactly
-    // the kind of real relationship the raw sequence otherwise buries
-    // under "the"/"to"/"it" connecting to almost everything.
-    const contentInstances = instances.filter((instance) => !STOP_WORDS.has(instance.word));
-    for (const [word, count] of countWords(contentInstances.map((instance) => instance.word))) {
-      wordCountsNoStopWords.set(word, (wordCountsNoStopWords.get(word) ?? 0) + count);
-    }
-    for (const [key, weight] of countAdjacentWordPairs(contentInstances)) {
-      edgeCountsNoStopWords.set(key, (edgeCountsNoStopWords.get(key) ?? 0) + weight);
-    }
+    totalEvents += contribution.totalEvents;
+    totalKeyPresses += contribution.totalKeyPresses;
+    totalRepeats += contribution.totalRepeats;
+    addCounts(keycodeCounts, contribution.keycodeCounts);
+    addCounts(wordCounts, contribution.wordCounts);
+    addCounts(edgeCounts, contribution.edgeCounts);
+    addCounts(wordCountsNoStopWords, contribution.wordCountsNoStopWords);
+    addCounts(edgeCountsNoStopWords, contribution.edgeCountsNoStopWords);
+    wordInstances.push(...contribution.wordInstances);
   }
 
   return {
-    sessionCount: filePaths.length,
+    sessionCount: contributions.length,
     earliestStartMs,
     latestStartMs,
     totalEvents,
@@ -139,6 +195,13 @@ export function buildAggregateSummary(
     wordGraph: buildWordGraph(wordCounts, edgeCounts, options.wordGraph),
     wordGraphNoStopWords: buildWordGraph(wordCountsNoStopWords, edgeCountsNoStopWords, options.wordGraph),
   };
+}
+
+export function buildAggregateSummary(
+  filePaths: string[],
+  options: BuildAggregateSummaryOptions = {},
+): AggregateSummary {
+  return mergeContributions(filePaths.map(computeFileContribution), options);
 }
 
 export function formatAggregateSummary(summary: AggregateSummary): string {

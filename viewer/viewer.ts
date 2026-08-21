@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { readSessionFile, formatEvent } from './sessionReader';
-import { listSessionFiles, buildAggregateSummary, formatAggregateSummary } from './aggregateViewer';
+import { listSessionFiles, formatAggregateSummary } from './aggregateViewer';
+import { buildCachedAggregateSummary } from './aggregateCache';
 
 const filePath = process.argv[2];
 
@@ -11,7 +12,7 @@ if (!filePath) {
     console.log(`No session files found in ${dir}`);
     process.exit(0);
   }
-  console.log(formatAggregateSummary(buildAggregateSummary(files)));
+  console.log(formatAggregateSummary(buildCachedAggregateSummary(dir)));
   process.exit(0);
 }
 

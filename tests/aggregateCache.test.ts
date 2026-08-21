@@ -1,0 +1,218 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { encodeHeader, encodeEvent, type KeyEventRecord } from '../src/binaryFormat';
+import { buildAggregateSummary } from '../viewer/aggregateViewer';
+import {
+  buildCachedAggregateSummary,
+  defaultCachePath,
+  loadCacheFile,
+  saveCacheFile,
+  type SerializedContribution,
+} from '../viewer/aggregateCache';
+
+const down = (keycode: number, deltaMs: number): KeyEventRecord => ({
+  eventType: 'down',
+  isRepeat: false,
+  shift: false,
+  ctrl: false,
+  alt: false,
+  meta: false,
+  keycode,
+  deltaMs,
+});
+const H = 0x23;
+const I = 0x17;
+const B = 0x30;
+const Y = 0x15;
+const E = 0x12;
+const SPACE = 0x0039;
+
+function writeSessionFile(dir: string, name: string, startEpochMs: number, events: KeyEventRecord[]): string {
+  const filePath = join(dir, name);
+  const buffers = [encodeHeader(startEpochMs), ...events.map(encodeEvent)];
+  writeFileSync(filePath, Buffer.concat(buffers));
+  return filePath;
+}
+
+// file1 ("hi ") always sorts before file2 ("bye ") by filename, so file2 is
+// always the most-recently-modified ("hot") file in these tests.
+function writeTwoFiles(dir: string): { file1: string; file2: string } {
+  const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+    down(H, 0),
+    down(I, 100),
+    down(SPACE, 100),
+  ]);
+  const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [
+    down(B, 0),
+    down(Y, 100),
+    down(E, 100),
+    down(SPACE, 100),
+  ]);
+  return { file1, file2 };
+}
+
+const bogusContribution: SerializedContribution = {
+  startEpochMs: 1000,
+  totalEvents: 1,
+  totalKeyPresses: 1,
+  totalRepeats: 0,
+  keycodeCounts: [],
+  wordCounts: [['bogus', 999]],
+  edgeCounts: [],
+  wordCountsNoStopWords: [['bogus', 999]],
+  edgeCountsNoStopWords: [],
+  wordInstances: [],
+};
+
+test('buildCachedAggregateSummary matches buildAggregateSummary on a fresh, uncached directory', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const { file1, file2 } = writeTwoFiles(dir);
+    const expected = buildAggregateSummary([file1, file2]);
+    const actual = buildCachedAggregateSummary(dir);
+    assert.deepEqual(actual, expected);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildCachedAggregateSummary persists a cache file to disk covering the non-hot file only', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    writeTwoFiles(dir);
+    buildCachedAggregateSummary(dir);
+
+    const cachePath = defaultCachePath(dir);
+    assert.ok(existsSync(cachePath), 'expected a cache file to be written');
+    const cache = loadCacheFile(cachePath);
+    assert.deepEqual(Object.keys(cache.files), ['20260101T000000.klog']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildCachedAggregateSummary reuses a cached contribution for an unchanged, non-hot file instead of recomputing it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const { file1 } = writeTwoFiles(dir);
+    const stat = statSync(file1);
+    saveCacheFile(defaultCachePath(dir), {
+      version: 1,
+      files: {
+        '20260101T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
+      },
+    });
+
+    const summary = buildCachedAggregateSummary(dir);
+    assert.ok(
+      summary.topWords.some((w) => w.word === 'bogus' && w.count === 999),
+      'expected the planted bogus cache entry to be used instead of decoding the real file',
+    );
+    assert.equal(
+      summary.topWords.some((w) => w.word === 'hi'),
+      false,
+      'the real word from file1 should not appear — its cached entry should have been used instead',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildCachedAggregateSummary never trusts a cached entry for the most-recently-modified file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const { file2 } = writeTwoFiles(dir);
+    const stat = statSync(file2);
+    saveCacheFile(defaultCachePath(dir), {
+      version: 1,
+      files: {
+        '20260102T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
+      },
+    });
+
+    const summary = buildCachedAggregateSummary(dir);
+    assert.ok(
+      summary.topWords.some((w) => w.word === 'bye'),
+      'expected the hot file to be freshly decoded, ignoring any matching cache entry',
+    );
+    assert.equal(
+      summary.topWords.some((w) => w.word === 'bogus'),
+      false,
+      'the hot file must never be served from cache, even with a matching size/mtime signature',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildCachedAggregateSummary detects a genuinely changed non-hot file and recomputes it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const { file1 } = writeTwoFiles(dir);
+    const first = buildCachedAggregateSummary(dir);
+    assert.ok(first.topWords.some((w) => w.word === 'hi'));
+
+    // Rewrite file1 with different content — a new "app launch" producing a
+    // new session file would never do this, but the size/mtime check should
+    // still catch it and treat it as new data rather than trusting the
+    // stale cache.
+    writeSessionFile(dir, '20260101T000000.klog', 1000, [down(B, 0), down(Y, 100), down(E, 100), down(SPACE, 100)]);
+
+    const second = buildCachedAggregateSummary(dir);
+    assert.ok(second.topWords.some((w) => w.word === 'bye'));
+    assert.equal(
+      second.topWords.some((w) => w.word === 'hi'),
+      false,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('loadCacheFile returns an empty cache for a missing or corrupt cache file, instead of throwing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const missingPath = join(dir, 'does-not-exist.json');
+    assert.deepEqual(loadCacheFile(missingPath), { version: 1, files: {} });
+
+    const corruptPath = join(dir, 'corrupt.json');
+    writeFileSync(corruptPath, 'not valid json {{{');
+    assert.deepEqual(loadCacheFile(corruptPath), { version: 1, files: {} });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildCachedAggregateSummary still returns correct results when the cache file on disk is corrupt', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const { file1, file2 } = writeTwoFiles(dir);
+    writeFileSync(defaultCachePath(dir), 'not valid json {{{');
+
+    const expected = buildAggregateSummary([file1, file2]);
+    const actual = buildCachedAggregateSummary(dir);
+    assert.deepEqual(actual, expected);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildCachedAggregateSummary prunes cache entries for session files that no longer exist', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const { file1 } = writeTwoFiles(dir);
+    buildCachedAggregateSummary(dir);
+    assert.deepEqual(Object.keys(loadCacheFile(defaultCachePath(dir)).files), ['20260101T000000.klog']);
+
+    rmSync(file1);
+    // Only the hot file (file2) remains, so nothing should be cached for
+    // it — the stale file1 entry should be pruned, not left behind forever.
+    buildCachedAggregateSummary(dir);
+    assert.deepEqual(Object.keys(loadCacheFile(defaultCachePath(dir)).files), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
