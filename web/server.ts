@@ -2,14 +2,25 @@ import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { listSessionFiles, buildAggregateSummary } from '../viewer/aggregateViewer';
+import { keycodeName } from '../viewer/keycodeNames';
 import { renderDashboardPage } from './page';
+import type { WordCount } from '../viewer/wordStats';
 
 const DEFAULT_PORT = 5347;
+
+function asWordCounts(keycodes: Array<{ keycode: number; count: number }>): WordCount[] {
+  return keycodes.map(({ keycode, count }) => ({ word: keycodeName(keycode), count }));
+}
 
 export function buildDashboardHtml(sessionsDir: string): string {
   const files = listSessionFiles(sessionsDir);
   const summary = buildAggregateSummary(files);
-  return renderDashboardPage(summary.topWords);
+  return renderDashboardPage({
+    topWords: summary.topWords,
+    topCharacters: asWordCounts(summary.topKeycodes),
+    topCharactersNoSpace: asWordCounts(summary.topKeycodesNoSpace),
+    struggleWords: summary.struggleWords,
+  });
 }
 
 export function startServer(sessionsDir: string, port: number = DEFAULT_PORT): Server {

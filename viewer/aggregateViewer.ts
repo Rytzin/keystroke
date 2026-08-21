@@ -1,8 +1,9 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { readSessionFile } from './sessionReader';
-import { keycodeName } from './keycodeNames';
-import { extractWords, countWords, topWords, type WordCount } from './wordStats';
+import { keycodeName, SPACE_KEYCODE } from './keycodeNames';
+import { extractWordInstances, countWords, topWords, type WordCount, type WordInstance } from './wordStats';
+import { computeStruggleWords, type StruggleWord } from './struggleWords';
 
 export function listSessionFiles(dir: string): string[] {
   let names: string[];
@@ -28,7 +29,21 @@ export interface AggregateSummary {
   totalKeyPresses: number;
   totalRepeats: number;
   topKeycodes: Array<{ keycode: number; count: number }>;
+  topKeycodesNoSpace: Array<{ keycode: number; count: number }>;
   topWords: WordCount[];
+  struggleWords: StruggleWord[];
+}
+
+function topNKeycodes(
+  counts: Map<number, number>,
+  limit: number,
+  exclude: Set<number> = new Set(),
+): Array<{ keycode: number; count: number }> {
+  return [...counts.entries()]
+    .filter(([keycode]) => !exclude.has(keycode))
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([keycode, count]) => ({ keycode, count }));
 }
 
 export function buildAggregateSummary(filePaths: string[]): AggregateSummary {
@@ -39,6 +54,7 @@ export function buildAggregateSummary(filePaths: string[]): AggregateSummary {
   let totalRepeats = 0;
   const keycodeCounts = new Map<number, number>();
   const wordCounts = new Map<string, number>();
+  const wordInstances: WordInstance[] = [];
 
   for (const filePath of filePaths) {
     const { startEpochMs, events } = readSessionFile(filePath);
@@ -61,17 +77,15 @@ export function buildAggregateSummary(filePaths: string[]): AggregateSummary {
       keycodeCounts.set(event.keycode, (keycodeCounts.get(event.keycode) ?? 0) + 1);
     }
 
-    // A word can't span a session boundary — a new file means a fresh
-    // app launch, which already interrupts whatever was mid-word.
-    for (const [word, count] of countWords(extractWords(events))) {
+    // A word (and a struggle-timing instance) can't span a session
+    // boundary — a new file means a fresh app launch, which already
+    // interrupts whatever was mid-word.
+    const instances = extractWordInstances(events);
+    wordInstances.push(...instances);
+    for (const [word, count] of countWords(instances.map((instance) => instance.word))) {
       wordCounts.set(word, (wordCounts.get(word) ?? 0) + count);
     }
   }
-
-  const topKeycodes = [...keycodeCounts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 10)
-    .map(([keycode, count]) => ({ keycode, count }));
 
   return {
     sessionCount: filePaths.length,
@@ -80,8 +94,10 @@ export function buildAggregateSummary(filePaths: string[]): AggregateSummary {
     totalEvents,
     totalKeyPresses,
     totalRepeats,
-    topKeycodes,
+    topKeycodes: topNKeycodes(keycodeCounts, 10),
+    topKeycodesNoSpace: topNKeycodes(keycodeCounts, 10, new Set([SPACE_KEYCODE])),
     topWords: topWords(wordCounts),
+    struggleWords: computeStruggleWords(wordInstances),
   };
 }
 

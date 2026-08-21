@@ -65,6 +65,41 @@ test('buildAggregateSummary combines counts, date range, and top keys across ses
   }
 });
 
+test('buildAggregateSummary excludes the space key from topKeycodesNoSpace but not topKeycodes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs: 0,
+    });
+    const SPACE = 0x0039;
+    const A = 0x001e;
+
+    const file = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+      down(SPACE),
+      down(SPACE),
+      down(SPACE),
+      down(A),
+    ]);
+
+    const summary = buildAggregateSummary([file]);
+    assert.deepEqual(summary.topKeycodes[0], { keycode: SPACE, count: 3 });
+    assert.equal(
+      summary.topKeycodesNoSpace.some((entry) => entry.keycode === SPACE),
+      false,
+    );
+    assert.deepEqual(summary.topKeycodesNoSpace[0], { keycode: A, count: 1 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('buildAggregateSummary tallies words across sessions, ignoring the session boundary', () => {
   const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
   try {
@@ -107,6 +142,62 @@ test('buildAggregateSummary tallies words across sessions, ignoring the session 
       { word: 'hi', count: 2 },
       { word: 'bye', count: 1 },
     ]);
+    // "bye" only appears once, so it's below the occurrence threshold and
+    // shouldn't show up as a struggle-word candidate at all.
+    assert.deepEqual(
+      summary.struggleWords.map((w) => w.word),
+      ['hi'],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildAggregateSummary computes struggleWords from per-word timing and backspace data across sessions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number, deltaMs: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs,
+    });
+    const H = 0x23;
+    const I = 0x17;
+    const SPACE = 0x0039;
+    const BACKSPACE = 0x000e;
+
+    // "h" "i" <backspace> "i" <space>, twice, split across two session
+    // files — one backspace correction per occurrence.
+    const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+      down(H, 0),
+      down(I, 300),
+      down(BACKSPACE, 50),
+      down(I, 50),
+      down(SPACE, 50),
+    ]);
+    const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [
+      down(H, 0),
+      down(I, 300),
+      down(BACKSPACE, 50),
+      down(I, 50),
+      down(SPACE, 50),
+    ]);
+
+    const summary = buildAggregateSummary([file1, file2]);
+    assert.equal(summary.struggleWords.length, 1);
+    assert.equal(summary.struggleWords[0].word, 'hi');
+    assert.equal(summary.struggleWords[0].occurrences, 2);
+    assert.equal(summary.struggleWords[0].avgBackspaces, 1);
+    // Deltas per occurrence: h->i is 300ms, then i(after backspace)->i is
+    // 100ms (the 50ms backspace plus the 50ms retype, since the gap is
+    // measured from the last *accepted* letter, not the backspace). Median
+    // of [300, 100, 300, 100] across both occurrences is 200.
+    assert.equal(summary.struggleWords[0].medianDeltaMs, 200);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -121,7 +212,9 @@ test('formatAggregateSummary renders a readable summary with date range, top key
     totalKeyPresses: 4,
     totalRepeats: 1,
     topKeycodes: [{ keycode: 0x001e, count: 2 }],
+    topKeycodesNoSpace: [{ keycode: 0x001e, count: 2 }],
     topWords: [{ word: 'hi', count: 3 }],
+    struggleWords: [],
   };
   const text = formatAggregateSummary(summary);
   assert.match(text, /Sessions: 2/);
@@ -142,7 +235,9 @@ test('formatAggregateSummary omits date range and word section when there are no
     totalKeyPresses: 0,
     totalRepeats: 0,
     topKeycodes: [],
+    topKeycodesNoSpace: [],
     topWords: [],
+    struggleWords: [],
   };
   const text = formatAggregateSummary(summary);
   assert.doesNotMatch(text, /Date range:/);

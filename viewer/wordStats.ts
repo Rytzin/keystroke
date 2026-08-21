@@ -9,10 +9,30 @@ import { keycodeName, isLetterKey, SPACE_KEYCODE, BACKSPACE_KEYCODE } from './ke
 // in-progress word instead of joining it.
 const MAX_GAP_MS = 2000;
 
-export function extractWords(events: DecodedEvent[]): string[] {
-  const words: string[] = [];
+// One completed word, plus the raw material for judging how hard it was to
+// type: the gap (ms) between each pair of consecutive letters — including
+// gaps that span a mid-word backspace correction, since a pause to fix a
+// typo is exactly the kind of "struggle" this is meant to surface — and how
+// many backspaces fired while this instance was being built.
+export interface WordInstance {
+  word: string;
+  deltas: number[];
+  backspaceCount: number;
+}
+
+export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
+  const instances: WordInstance[] = [];
   let buffer = '';
   let lastLetterMs: number | null = null;
+  let deltas: number[] = [];
+  let backspaceCount = 0;
+
+  function reset(): void {
+    buffer = '';
+    lastLetterMs = null;
+    deltas = [];
+    backspaceCount = 0;
+  }
 
   for (const event of events) {
     if (event.eventType !== 'down') {
@@ -20,16 +40,18 @@ export function extractWords(events: DecodedEvent[]): string[] {
     }
 
     if (event.keycode === BACKSPACE_KEYCODE) {
+      if (buffer.length > 0) {
+        backspaceCount += 1;
+      }
       buffer = buffer.slice(0, -1);
       continue;
     }
 
     if (event.keycode === SPACE_KEYCODE) {
       if (!event.isRepeat && buffer.length > 0) {
-        words.push(buffer);
+        instances.push({ word: buffer, deltas, backspaceCount });
       }
-      buffer = '';
-      lastLetterMs = null;
+      reset();
       continue;
     }
 
@@ -41,17 +63,24 @@ export function extractWords(events: DecodedEvent[]): string[] {
       }
       if (lastLetterMs !== null && event.absoluteMs - lastLetterMs >= MAX_GAP_MS) {
         buffer = '';
+        deltas = [];
+        backspaceCount = 0;
+      } else if (lastLetterMs !== null) {
+        deltas.push(event.absoluteMs - lastLetterMs);
       }
       buffer += keycodeName(event.keycode).toLowerCase();
       lastLetterMs = event.absoluteMs;
       continue;
     }
 
-    buffer = '';
-    lastLetterMs = null;
+    reset();
   }
 
-  return words;
+  return instances;
+}
+
+export function extractWords(events: DecodedEvent[]): string[] {
+  return extractWordInstances(events).map((instance) => instance.word);
 }
 
 export function countWords(words: string[]): Map<string, number> {

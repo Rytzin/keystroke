@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DecodedEvent } from '../viewer/sessionReader';
-import { extractWords, countWords, topWords } from '../viewer/wordStats';
+import { extractWords, extractWordInstances, countWords, topWords } from '../viewer/wordStats';
 
 function keyDown(keycode: number, absoluteMs: number, overrides: Partial<DecodedEvent> = {}): DecodedEvent {
   return {
@@ -73,6 +73,52 @@ test('extractWords abandons an in-progress word on a Ctrl/Alt/Win-held letter (s
 test('extractWords ignores key-up events', () => {
   const events = [keyDown(H, 0), { ...keyDown(H, 0), eventType: 'up' as const }, keyDown(I, 100), keyDown(SPACE, 200)];
   assert.deepEqual(extractWords(events), ['hi']);
+});
+
+test('extractWordInstances records the gap between each letter and how many backspaces fired', () => {
+  // "h" "i" <backspace> "e" <space> => "he", one gap h->i (100ms), one
+  // backspace, then the gap from i (the letter that got popped, not the
+  // backspace itself) to e is still measured from the last accepted letter.
+  const events = [keyDown(H, 0), keyDown(I, 100), keyDown(BACKSPACE, 250), keyDown(E, 400), keyDown(SPACE, 500)];
+  assert.deepEqual(extractWordInstances(events), [{ word: 'he', deltas: [100, 300], backspaceCount: 1 }]);
+});
+
+test('extractWordInstances gives each word instance its own deltas and backspace count', () => {
+  const events = [
+    keyDown(H, 0),
+    keyDown(I, 100),
+    keyDown(SPACE, 200),
+    keyDown(B, 500),
+    keyDown(BACKSPACE, 600),
+    keyDown(B, 700),
+    keyDown(E, 900),
+    keyDown(SPACE, 1000),
+  ];
+  assert.deepEqual(extractWordInstances(events), [
+    { word: 'hi', deltas: [100], backspaceCount: 0 },
+    // "be" took 3 accepted letters (b, backspace, b, e) even though only 2
+    // survive in the final word, so it has 2 deltas, not 1 — the discarded
+    // keystroke is still real typing effort.
+    { word: 'be', deltas: [200, 200], backspaceCount: 1 },
+  ]);
+});
+
+test('extractWordInstances discards deltas and backspaces from an abandoned attempt when the gap resets the word', () => {
+  const events = [
+    keyDown(H, 0),
+    keyDown(BACKSPACE, 100),
+    keyDown(H, 200),
+    keyDown(I, 2500),
+    keyDown(SPACE, 2600),
+  ];
+  // The 2300ms gap between the second h and i exceeds MAX_GAP_MS, so "h" and
+  // its backspace are discarded — only "i" survives, with no predecessor.
+  assert.deepEqual(extractWordInstances(events), [{ word: 'i', deltas: [], backspaceCount: 0 }]);
+});
+
+test('extractWordInstances does not count a backspace against an already-empty buffer', () => {
+  const events = [keyDown(BACKSPACE, 0), keyDown(H, 100), keyDown(I, 200), keyDown(SPACE, 300)];
+  assert.deepEqual(extractWordInstances(events), [{ word: 'hi', deltas: [100], backspaceCount: 0 }]);
 });
 
 test('countWords and topWords tally and rank word frequency', () => {
