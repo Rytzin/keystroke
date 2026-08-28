@@ -97,6 +97,13 @@ export function saveCacheFile(cachePath: string, data: CacheData): void {
 // to it roughly once a second) and is always freshly decoded, never cached.
 // Every older file is a finished session that will never change again, so
 // once its contribution is cached, it never needs to be re-decoded.
+//
+// This is why AggregateSummary fields that are computed inside
+// mergeContributions (e.g. the totalWords/distinctWords family) never need a
+// cache version bump when added: mergeContributions always runs fresh on
+// every dashboard build, over whichever FileContributions came out of this
+// function — cached or freshly decoded. Only a field that needs to live
+// *inside* FileContribution/SerializedContribution requires a version bump.
 export function buildCachedAggregateSummary(
   sessionsDir: string,
   options: BuildAggregateSummaryOptions = {},

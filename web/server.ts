@@ -22,6 +22,12 @@ export function buildDashboardHtml(sessionsDir: string): string {
     struggleWords: summary.struggleWords,
     wordGraph: summary.wordGraph,
     wordGraphNoStopWords: summary.wordGraphNoStopWords,
+    totals: {
+      words: { total: summary.totalWords, distinct: summary.distinctWords },
+      wordsNoStopWords: { total: summary.totalWordsNoStopWords, distinct: summary.distinctWordsNoStopWords },
+      characters: { total: summary.totalKeyPresses, distinct: summary.distinctKeys },
+      charactersNoSpace: { total: summary.totalKeyPressesNoSpace, distinct: summary.distinctKeysNoSpace },
+    },
   });
 }
 

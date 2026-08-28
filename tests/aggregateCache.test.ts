@@ -121,6 +121,34 @@ test('buildCachedAggregateSummary reuses a cached contribution for an unchanged,
   }
 });
 
+test('buildCachedAggregateSummary computes correct totals/distinct counts from a cache file written in the pre-existing SerializedContribution shape', () => {
+  // AggregateSummary's totalWords/distinctWords/etc. fields are derived
+  // entirely inside mergeContributions, from FileContributions that can
+  // come from disk cache — so a cache file that predates those fields
+  // (this SerializedContribution literal has no new properties) must still
+  // produce correct totals without any cache version bump or migration.
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const { file1 } = writeTwoFiles(dir);
+    const stat = statSync(file1);
+    saveCacheFile(defaultCachePath(dir), {
+      version: 1,
+      files: {
+        '20260101T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
+      },
+    });
+
+    const summary = buildCachedAggregateSummary(dir);
+    // file1's cached contribution: 1 key press, word "bogus" x999.
+    // file2 (hot, freshly decoded): "bye" — B, Y, E, Space.
+    assert.equal(summary.totalWords, 999 + 1);
+    assert.equal(summary.distinctWords, 2);
+    assert.equal(summary.totalKeyPresses, 1 + 4);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('buildCachedAggregateSummary never trusts a cached entry for the most-recently-modified file', () => {
   const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
   try {

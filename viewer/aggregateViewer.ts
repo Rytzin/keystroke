@@ -30,6 +30,18 @@ export interface AggregateSummary {
   totalEvents: number;
   totalKeyPresses: number;
   totalRepeats: number;
+  // Derived from the same merged maps the bars themselves are built from, so
+  // percentages shown next to a bar can never drift from the bar's own data.
+  // Free to compute on every build (cached or not) — see the comment on
+  // buildCachedAggregateSummary in aggregateCache.ts for why no cache bump
+  // is needed for fields derived this way.
+  totalWords: number;
+  totalWordsNoStopWords: number;
+  totalKeyPressesNoSpace: number;
+  distinctWords: number;
+  distinctWordsNoStopWords: number;
+  distinctKeys: number;
+  distinctKeysNoSpace: number;
   topKeycodes: Array<{ keycode: number; count: number }>;
   topKeycodesNoSpace: Array<{ keycode: number; count: number }>;
   topWords: WordCount[];
@@ -180,6 +192,22 @@ export function mergeContributions(
     wordInstances.push(...contribution.wordInstances);
   }
 
+  // Derived from wordCounts/keycodeCounts (not from wordCountsNoStopWords,
+  // which is built from a separately-filtered instance sequence for the
+  // graph) so these totals always agree with the bars computed from the
+  // same maps below.
+  let totalWords = 0;
+  let totalWordsNoStopWords = 0;
+  let distinctWordsNoStopWords = 0;
+  for (const [word, count] of wordCounts) {
+    totalWords += count;
+    if (!STOP_WORDS.has(word)) {
+      totalWordsNoStopWords += count;
+      distinctWordsNoStopWords += 1;
+    }
+  }
+  const spaceCount = keycodeCounts.get(SPACE_KEYCODE) ?? 0;
+
   return {
     sessionCount: contributions.length,
     earliestStartMs,
@@ -187,6 +215,13 @@ export function mergeContributions(
     totalEvents,
     totalKeyPresses,
     totalRepeats,
+    totalWords,
+    totalWordsNoStopWords,
+    totalKeyPressesNoSpace: totalKeyPresses - spaceCount,
+    distinctWords: wordCounts.size,
+    distinctWordsNoStopWords,
+    distinctKeys: keycodeCounts.size,
+    distinctKeysNoSpace: keycodeCounts.size - (keycodeCounts.has(SPACE_KEYCODE) ? 1 : 0),
     topKeycodes: topNKeycodes(keycodeCounts, topLimit),
     topKeycodesNoSpace: topNKeycodes(keycodeCounts, topLimit, new Set([SPACE_KEYCODE])),
     topWords: topWords(wordCounts, topLimit),

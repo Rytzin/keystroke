@@ -312,6 +312,59 @@ test('buildAggregateSummary excludes stop words from topWordsNoStopWords but not
   }
 });
 
+test('buildAggregateSummary computes true totals/distinct counts, not just the visible top-N', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs: 0,
+    });
+    const T = 0x14;
+    const H = 0x23;
+    const E = 0x12;
+    const I = 0x17;
+    const SPACE = 0x0039;
+
+    // "the the hi hi" — 14 key presses across 5 distinct keycodes (T, H, E,
+    // SPACE, I), 4 words across 2 distinct words ("the" x2, "hi" x2), and
+    // "the" is a stop word while "hi" is not.
+    const file = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+      down(T),
+      down(H),
+      down(E),
+      down(SPACE),
+      down(T),
+      down(H),
+      down(E),
+      down(SPACE),
+      down(H),
+      down(I),
+      down(SPACE),
+      down(H),
+      down(I),
+      down(SPACE),
+    ]);
+
+    const summary = buildAggregateSummary([file]);
+    assert.equal(summary.totalKeyPresses, 14);
+    assert.equal(summary.totalKeyPressesNoSpace, 10);
+    assert.equal(summary.distinctKeys, 5);
+    assert.equal(summary.distinctKeysNoSpace, 4);
+    assert.equal(summary.totalWords, 4);
+    assert.equal(summary.totalWordsNoStopWords, 2);
+    assert.equal(summary.distinctWords, 2);
+    assert.equal(summary.distinctWordsNoStopWords, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('buildAggregateSummary accepts a topLimit option to widen topWords/topKeycodes beyond the default 10', () => {
   const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
   try {
@@ -416,6 +469,13 @@ test('formatAggregateSummary renders a readable summary with date range, top key
     totalEvents: 10,
     totalKeyPresses: 4,
     totalRepeats: 1,
+    totalWords: 3,
+    totalWordsNoStopWords: 3,
+    totalKeyPressesNoSpace: 4,
+    distinctWords: 1,
+    distinctWordsNoStopWords: 1,
+    distinctKeys: 1,
+    distinctKeysNoSpace: 1,
     topKeycodes: [{ keycode: 0x001e, count: 2 }],
     topKeycodesNoSpace: [{ keycode: 0x001e, count: 2 }],
     topWords: [{ word: 'hi', count: 3 }],
@@ -442,6 +502,13 @@ test('formatAggregateSummary omits date range and word section when there are no
     totalEvents: 0,
     totalKeyPresses: 0,
     totalRepeats: 0,
+    totalWords: 0,
+    totalWordsNoStopWords: 0,
+    totalKeyPressesNoSpace: 0,
+    distinctWords: 0,
+    distinctWordsNoStopWords: 0,
+    distinctKeys: 0,
+    distinctKeysNoSpace: 0,
     topKeycodes: [],
     topKeycodesNoSpace: [],
     topWords: [],

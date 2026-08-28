@@ -1,8 +1,16 @@
 import type { WordCount } from '../viewer/wordStats';
 import type { StruggleWord } from '../viewer/struggleWords';
 import type { WordGraph } from '../viewer/wordGraph';
-import { computeChartLayout, tickToY } from './chart';
+import { computeChartLayout, tickToY, type BarGeometry } from './chart';
 import { computeGraphLayout } from './graphLayout';
+import {
+  wheelScript,
+  chartControlsScript,
+  BAR_READOUT_SCRIPT,
+  GRAPH_ZOOM_SCRIPT,
+  GRAPH_STOPWORDS_TOGGLE_SCRIPT,
+  CHART_ZOOM_SCRIPT,
+} from './pageScript';
 
 const MARGIN_LEFT = 70;
 const MARGIN_TOP = 20;
@@ -24,7 +32,9 @@ function escapeXml(value: string): string {
 }
 
 function renderGridlines(yAxisTicks: number[], topTick: number): string {
-  return yAxisTicks
+  // Wrapped in its own group so CHART_ZOOM_SCRIPT can rebuild the tick set
+  // wholesale (via createElementNS) whenever the zoomed window's y-axis refits.
+  const lines = yAxisTicks
     .map((tick) => {
       const y = MARGIN_TOP + tickToY(tick, topTick, CHART_HEIGHT);
       return `
@@ -32,12 +42,38 @@ function renderGridlines(yAxisTicks: number[], topTick: number): string {
         <text class="axis-label" x="${MARGIN_LEFT - 10}" y="${y + 4}" text-anchor="end">${tick}</text>`;
     })
     .join('');
+  return `<g class="gridlines">${lines}</g>`;
+}
+
+// A bar's label is shown once its slot is wide enough to plausibly fit
+// rotated text — this replaces the old "only the Top-10 scene gets labels"
+// rule with something CHART_ZOOM_SCRIPT can recompute as the zoomed window
+// narrows or widens (its twin constant lives there).
+const LABEL_MIN_SLOT_WIDTH = 46;
+
+function renderBarLabels(bars: BarGeometry[]): string {
+  const slotWidth = bars.length > 0 ? CHART_WIDTH / bars.length : CHART_WIDTH;
+  const display = slotWidth >= LABEL_MIN_SLOT_WIDTH ? 'block' : 'none';
+  return bars
+    .map((bar) => {
+      const x = MARGIN_LEFT + bar.x;
+      const labelX = x + bar.width / 2;
+      const labelY = MARGIN_TOP + CHART_HEIGHT + 15;
+      return `
+        <text class="word-label" x="${labelX}" y="${labelY}" text-anchor="end"
+              transform="rotate(-45 ${labelX} ${labelY})" style="display: ${display}">${escapeXml(bar.word)}</text>`;
+    })
+    .join('');
+}
+
+function renderPlotClipDefs(clipId: string): string {
+  return `<defs><clipPath id="${clipId}"><rect x="${MARGIN_LEFT}" y="${MARGIN_TOP}" width="${CHART_WIDTH}" height="${CHART_HEIGHT}" /></clipPath></defs>`;
 }
 
 const WHEEL_TABS = ['Insights', 'Struggle', 'Sessions', 'Pace', 'Graph'];
-const WHEEL_SIZE = 520;
-const WHEEL_BOTTOM_OFFSET = -340;
-const SPOKE_RADIUS = 210;
+const WHEEL_SIZE = 400;
+const WHEEL_BOTTOM_OFFSET = -270;
+const SPOKE_RADIUS = 160;
 
 function renderSpokes(): string {
   const step = 360 / WHEEL_TABS.length;
@@ -50,68 +86,128 @@ function renderSpokes(): string {
   }).join('');
 }
 
-function renderBars(layout: ReturnType<typeof computeChartLayout>, showLabels: boolean): string {
-  return layout.bars
-    .map((bar) => {
+function renderBars(layout: ReturnType<typeof computeChartLayout>, clipId: string): string {
+  // The visible <rect class="bar"> can be a few px — or, at the tail of a
+  // Top-50 scene, sub-pixel — tall. A full chart-height hit rect on top of
+  // it (transparent, pointer-events: all) is what actually makes every bar
+  // hoverable, not just the tall ones.
+  //
+  // Bars live in a clipped group (a zoomed window can cut a fractional bar
+  // at the plot's left/right edge); labels sit below the plot in their own
+  // unclipped group, hidden instead via the width rule or, once zoomed, by
+  // CHART_ZOOM_SCRIPT when the bar's centre falls outside the window.
+  const bars = layout.bars
+    .map((bar, index) => {
       const x = MARGIN_LEFT + bar.x;
       const y = MARGIN_TOP + bar.y;
-      const labelX = x + bar.width / 2;
-      const labelY = MARGIN_TOP + CHART_HEIGHT + 15;
-      if (showLabels) {
-        return `
-        <rect class="bar" x="${x}" y="${y}" width="${bar.width}" height="${bar.height}" rx="3" />
-        <text class="word-label" x="${labelX}" y="${labelY}" text-anchor="end"
-              transform="rotate(-45 ${labelX} ${labelY})">${escapeXml(bar.word)}</text>`;
-      }
-      const tooltip = escapeXml(`${bar.word}: ${bar.count}`);
       return `
-        <rect class="bar" x="${x}" y="${y}" width="${bar.width}" height="${bar.height}" rx="3">
-          <title>${tooltip}</title>
-        </rect>`;
+      <g class="bar-group" data-word="${escapeXml(bar.word)}" data-count="${bar.count}" data-rank="${index + 1}">
+        <rect class="bar" x="${x}" y="${y}" width="${bar.width}" height="${bar.height}" rx="3" />
+        <rect class="bar-hit" x="${x}" y="${MARGIN_TOP}" width="${bar.width}" height="${CHART_HEIGHT}" />
+      </g>`;
     })
     .join('');
+  return `<g class="bars" clip-path="url(#${clipId})">${bars}</g><g class="labels">${renderBarLabels(layout.bars)}</g>`;
 }
 
 const TOP_N_OPTIONS = [10, 25, 50] as const;
-const LABELED_TOP_N = 10;
+const DEFAULT_TOP_N = 10;
+const INSIGHTS_CLIP_ID = 'insights-plot-clip';
+const STRUGGLE_CLIP_ID = 'struggle-plot-clip';
 
-function renderChartScene(sceneId: string, entries: WordCount[], visibleByDefault: boolean): string {
+export interface DatasetTotals {
+  total: number;
+  distinct: number;
+}
+
+type ChartUnit = 'words' | 'keys';
+
+function renderChartScene(
+  sceneId: string,
+  entries: WordCount[],
+  visibleByDefault: boolean,
+  totals: DatasetTotals,
+  unit: ChartUnit,
+): string {
   const layout = computeChartLayout(entries, { chartWidth: CHART_WIDTH, chartHeight: CHART_HEIGHT });
   const topTick = layout.yAxisTicks[layout.yAxisTicks.length - 1];
-  const showLabels = sceneId.endsWith(`-${LABELED_TOP_N}`);
+  const topCount = entries[0]?.count ?? 0;
   return `
-      <g class="chart-scene" data-scene="${sceneId}" style="display: ${visibleByDefault ? 'block' : 'none'}">
+      <g class="chart-scene" data-scene="${sceneId}" data-total="${totals.total}" data-distinct="${totals.distinct}" data-top-count="${topCount}" data-unit="${unit}" style="display: ${visibleByDefault ? 'block' : 'none'}">
         ${renderGridlines(layout.yAxisTicks, topTick)}
-        ${renderBars(layout, showLabels)}
+        ${renderBars(layout, INSIGHTS_CLIP_ID)}
       </g>`;
 }
 
-function renderChartScenesForDataset(datasetId: string, entries: WordCount[], visibleByDefault: boolean): string {
+function renderChartScenesForDataset(
+  datasetId: string,
+  entries: WordCount[],
+  visibleByDefault: boolean,
+  totals: DatasetTotals,
+  unit: ChartUnit,
+): string {
   return TOP_N_OPTIONS.map((n) =>
-    renderChartScene(`${datasetId}-${n}`, entries.slice(0, n), visibleByDefault && n === LABELED_TOP_N),
+    renderChartScene(`${datasetId}-${n}`, entries.slice(0, n), visibleByDefault && n === DEFAULT_TOP_N, totals, unit),
   ).join('');
 }
 
+interface InsightsDatasetDescriptor {
+  id: string;
+  entries: WordCount[];
+  totals: DatasetTotals;
+  unit: ChartUnit;
+  visibleByDefault: boolean;
+}
+
+function renderInsightsScenes(data: DashboardData): string {
+  const datasets: InsightsDatasetDescriptor[] = [
+    { id: 'words', entries: data.topWords, totals: data.totals.words, unit: 'words', visibleByDefault: true },
+    {
+      id: 'words-no-stopwords',
+      entries: data.topWordsNoStopWords,
+      totals: data.totals.wordsNoStopWords,
+      unit: 'words',
+      visibleByDefault: false,
+    },
+    {
+      id: 'characters',
+      entries: data.topCharacters,
+      totals: data.totals.characters,
+      unit: 'keys',
+      visibleByDefault: false,
+    },
+    {
+      id: 'characters-no-space',
+      entries: data.topCharactersNoSpace,
+      totals: data.totals.charactersNoSpace,
+      unit: 'keys',
+      visibleByDefault: false,
+    },
+  ];
+  return datasets
+    .map((dataset) =>
+      renderChartScenesForDataset(dataset.id, dataset.entries, dataset.visibleByDefault, dataset.totals, dataset.unit),
+    )
+    .join('');
+}
+
 function renderStruggleBars(layout: ReturnType<typeof computeChartLayout>, words: StruggleWord[]): string {
-  return layout.bars
+  const bars = layout.bars
     .map((bar, index) => {
       const source = words[index];
       const x = MARGIN_LEFT + bar.x;
       const y = MARGIN_TOP + bar.y;
-      const labelX = x + bar.width / 2;
-      const labelY = MARGIN_TOP + CHART_HEIGHT + 15;
-      const tooltip = escapeXml(
-        `${source.word}: ${Math.round(source.medianDeltaMs)}ms median gap between letters, ` +
-          `${source.avgBackspaces.toFixed(1)} backspaces per attempt`,
-      );
+      const medianMs = Math.round(source.medianDeltaMs);
+      const backspaces = source.avgBackspaces.toFixed(1);
       return `
-        <rect class="bar-struggle" x="${x}" y="${y}" width="${bar.width}" height="${bar.height}" rx="3">
-          <title>${tooltip}</title>
-        </rect>
-        <text class="word-label" x="${labelX}" y="${labelY}" text-anchor="end"
-              transform="rotate(-45 ${labelX} ${labelY})">${escapeXml(bar.word)}</text>`;
+      <g class="bar-group" data-word="${escapeXml(source.word)}" data-count="${bar.count}" data-rank="${index + 1}"
+         data-score="${source.score}" data-occurrences="${source.occurrences}" data-median-ms="${medianMs}" data-backspaces="${backspaces}">
+        <rect class="bar-struggle" x="${x}" y="${y}" width="${bar.width}" height="${bar.height}" rx="3" />
+        <rect class="bar-hit" x="${x}" y="${MARGIN_TOP}" width="${bar.width}" height="${CHART_HEIGHT}" />
+      </g>`;
     })
     .join('');
+  return `<g class="bars" clip-path="url(#${STRUGGLE_CLIP_ID})">${bars}</g><g class="labels">${renderBarLabels(layout.bars)}</g>`;
 }
 
 function renderStruggleScene(words: StruggleWord[]): string {
@@ -184,7 +280,6 @@ function renderGraphSvg(sceneId: string, graph: WordGraph, visibleByDefault: boo
 
 function renderGraphScene(graph: WordGraph, graphNoStopWords: WordGraph): string {
   return `
-    <p class="panel-caption">Words you use together &mdash; node size is frequency, scroll to zoom, drag to pan.</p>
     ${renderGraphSvg('graph', graph, true)}
     ${renderGraphSvg('graph-no-stopwords', graphNoStopWords, false)}
     <div class="graph-controls">
@@ -192,6 +287,61 @@ function renderGraphScene(graph: WordGraph, graphNoStopWords: WordGraph): string
         <input type="checkbox" class="hide-graph-stopwords-checkbox" />
         Hide stop words
       </label>
+    </div>`;
+}
+
+function renderBarReadout(kind: 'insights' | 'struggle'): string {
+  if (kind === 'struggle') {
+    return `
+    <div class="bar-readout" data-readout="struggle" role="status">
+      <div class="readout-cell">
+        <span class="readout-label">Word</span>
+        <span class="readout-value" data-readout-field="word">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label">Rank</span>
+        <span class="readout-value" data-readout-field="rank">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label">Struggle index</span>
+        <span class="readout-value" data-readout-field="score">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label">Times typed</span>
+        <span class="readout-value" data-readout-field="occurrences">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label">Median gap</span>
+        <span class="readout-value" data-readout-field="medianGap">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label">Backspaces / attempt</span>
+        <span class="readout-value" data-readout-field="backspaces">&mdash;</span>
+      </div>
+    </div>`;
+  }
+  return `
+    <div class="bar-readout" data-readout="insights" role="status">
+      <div class="readout-cell">
+        <span class="readout-label">Word</span>
+        <span class="readout-value" data-readout-field="word">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label">Rank</span>
+        <span class="readout-value" data-readout-field="rank">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label" data-readout-label="count">Times typed</span>
+        <span class="readout-value" data-readout-field="count">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label" data-readout-label="share">Share</span>
+        <span class="readout-value" data-readout-field="share">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label">Vs. top word</span>
+        <span class="readout-value" data-readout-field="vsTop">&mdash;</span>
+      </div>
     </div>`;
 }
 
@@ -203,6 +353,12 @@ export interface DashboardData {
   struggleWords: StruggleWord[];
   wordGraph: WordGraph;
   wordGraphNoStopWords: WordGraph;
+  totals: {
+    words: DatasetTotals;
+    wordsNoStopWords: DatasetTotals;
+    characters: DatasetTotals;
+    charactersNoSpace: DatasetTotals;
+  };
 }
 
 export function renderDashboardPage(data: DashboardData): string {
@@ -231,13 +387,13 @@ export function renderDashboardPage(data: DashboardData): string {
   }
   body {
     margin: 0;
-    min-height: 100vh;
+    height: 100vh;
     display: flex;
     flex-direction: column;
     background: var(--bg);
     font-family: var(--font-sans);
     color: var(--text);
-    overflow-x: hidden;
+    overflow: hidden;
   }
   .header-row {
     display: flex;
@@ -276,19 +432,17 @@ export function renderDashboardPage(data: DashboardData): string {
   }
   .tab-panel {
     flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     width: 100%;
     box-sizing: border-box;
-    padding: 10px 20px 220px;
+    padding: 10px 20px 170px;
   }
-  .panel-caption {
-    margin: 0 0 8px;
-    color: var(--text-muted);
-    font-size: 12px;
-    letter-spacing: 0.3px;
+  .tab-panel[data-tab='Graph'] {
+    padding-bottom: 10px;
   }
   .coming-soon {
     color: var(--text-muted);
@@ -298,8 +452,26 @@ export function renderDashboardPage(data: DashboardData): string {
     border-radius: var(--radius);
   }
   svg {
-    width: min(1150px, 92vw);
+    max-width: min(1150px, 92vw);
+    max-height: 100%;
+    width: auto;
     height: auto;
+  }
+  .graph-svg {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+  }
+  .chart-svg {
+    cursor: grab;
+  }
+  .chart-svg.is-panning {
+    cursor: grabbing;
+  }
+  .chart-svg:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
   }
   .gridline {
     stroke: var(--border);
@@ -314,22 +486,68 @@ export function renderDashboardPage(data: DashboardData): string {
     fill: var(--text);
     font-family: var(--font-sans);
     font-size: 12px;
+    pointer-events: none;
   }
   .bar {
     fill: var(--primary);
     cursor: pointer;
     transition: fill-opacity 150ms ease;
   }
-  .bar:hover {
-    fill-opacity: 0.75;
-  }
   .bar-struggle {
     fill: var(--accent);
     cursor: pointer;
     transition: fill-opacity 150ms ease;
   }
-  .bar-struggle:hover {
-    fill-opacity: 0.75;
+  .bar-hit {
+    fill: transparent;
+    pointer-events: all;
+    cursor: pointer;
+  }
+  .chart-scene.is-hovering .bar-group:not(.is-active) .bar,
+  .chart-scene.is-hovering .bar-group:not(.is-active) .bar-struggle {
+    fill-opacity: 0.28;
+  }
+  .chart-scene.is-hovering .bar-group:not(.is-active) .word-label {
+    fill: var(--text-muted);
+  }
+  .bar-group.is-active .bar,
+  .bar-group.is-active .bar-struggle {
+    fill-opacity: 1;
+    stroke: var(--text);
+    stroke-width: 2;
+  }
+  .bar-readout {
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 4px 32px;
+    min-height: 44px;
+    width: auto;
+    max-width: min(1150px, 92vw);
+    margin-top: 12px;
+    box-sizing: border-box;
+  }
+  .readout-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 90px;
+  }
+  .readout-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+  }
+  .readout-value {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    color: var(--text);
+  }
+  .tab-panel > svg {
+    min-height: 0;
   }
   .graph-node {
     fill: var(--primary-strong);
@@ -354,7 +572,10 @@ export function renderDashboardPage(data: DashboardData): string {
     border: 1px solid var(--border);
     background: var(--surface);
     cursor: pointer;
-    transform: translateX(-50%) rotate(var(--wheel-rotation, 0deg));
+    transform: translate(-50%, var(--wheel-tuck, 0px)) rotate(var(--wheel-rotation, 0deg));
+  }
+  .wheel.wheel-tucked {
+    --wheel-tuck: 150px;
   }
   .wheel:hover {
     border-color: var(--primary);
@@ -396,6 +617,14 @@ export function renderDashboardPage(data: DashboardData): string {
     transform: translateX(-50%);
     font-size: 12px;
     color: var(--text-muted);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .wheel-hint {
+      transition: opacity 700ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  }
+  .wheel-hint.wheel-tucked {
+    opacity: 0;
   }
   .chart-controls {
     position: fixed;
@@ -454,6 +683,23 @@ export function renderDashboardPage(data: DashboardData): string {
     right: 36px;
     bottom: 36px;
   }
+  .zoom-status {
+    position: fixed;
+    left: 36px;
+    bottom: 36px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .zoom-status .zoom-reset {
+    border: none;
+    background: transparent;
+    color: var(--primary);
+    font: inherit;
+    font-size: 12px;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
+  }
 </style>
 </head>
 <body>
@@ -462,13 +708,13 @@ export function renderDashboardPage(data: DashboardData): string {
     <div class="header-meta">All time</div>
   </div>
   <div class="tab-panel" data-tab="Insights">
-    <svg width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
-      ${renderChartScenesForDataset('words', data.topWords, true)}
-      ${renderChartScenesForDataset('words-no-stopwords', data.topWordsNoStopWords, false)}
-      ${renderChartScenesForDataset('characters', data.topCharacters, false)}
-      ${renderChartScenesForDataset('characters-no-space', data.topCharactersNoSpace, false)}
+    <svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
+      ${renderPlotClipDefs(INSIGHTS_CLIP_ID)}
+      ${renderInsightsScenes(data)}
     </svg>
-    <div class="chart-controls" data-mode="words" data-topn="${LABELED_TOP_N}">
+    ${renderBarReadout('insights')}
+    <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>
+    <div class="chart-controls" data-mode="words" data-topn="${DEFAULT_TOP_N}">
       <div class="segmented" role="group" aria-label="Chart data">
         <button type="button" class="segment active" data-mode-button="words">Words</button>
         <button type="button" class="segment" data-mode-button="characters">Characters</button>
@@ -476,7 +722,7 @@ export function renderDashboardPage(data: DashboardData): string {
       <div class="segmented" role="group" aria-label="Top N">
         ${TOP_N_OPTIONS.map(
           (n) =>
-            `<button type="button" class="segment${n === LABELED_TOP_N ? ' active' : ''}" data-topn-button="${n}">Top ${n}</button>`,
+            `<button type="button" class="segment${n === DEFAULT_TOP_N ? ' active' : ''}" data-topn-button="${n}">Top ${n}</button>`,
         ).join('')}
       </div>
       <label class="hide-space-toggle">
@@ -492,10 +738,12 @@ export function renderDashboardPage(data: DashboardData): string {
   <div class="tab-panel" data-tab="Struggle" style="display: none">
     ${
       data.struggleWords.length > 0
-        ? `<p class="panel-caption">Struggle score &mdash; timing + backspaces, 0&ndash;100. Hover a bar for the raw numbers.</p>
-    <svg width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
+        ? `<svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
+      ${renderPlotClipDefs(STRUGGLE_CLIP_ID)}
       ${renderStruggleScene(data.struggleWords)}
-    </svg>`
+    </svg>
+    ${renderBarReadout('struggle')}
+    <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>`
         : `<p class="coming-soon">Not enough repeated words yet &mdash; a word needs to be typed at least twice before it can be scored.</p>`
     }
   </div>
@@ -513,231 +761,26 @@ export function renderDashboardPage(data: DashboardData): string {
   </div>
   <div class="wheel-hint">Click either side to switch views</div>
   <script>
-    (function () {
-      var TAB_NAMES = ${JSON.stringify(WHEEL_TABS)};
-      var SLOT_COUNT = TAB_NAMES.length;
-      var STEP = 360 / SLOT_COUNT;
-      var wheel = document.querySelector('.wheel');
-      var labels = Array.prototype.slice.call(document.querySelectorAll('.spoke-label'));
-      var panels = Array.prototype.slice.call(document.querySelectorAll('.tab-panel'));
-      var rotation = 0;
-      var spinning = false;
+    // Shared between the topN/mode controls and the bar-hover IIFE below:
+    // switching scenes (Top N, Words/Characters, hide space/stop words)
+    // must clear any highlighted bar and readout from the scene it's
+    // hiding, since display:none doesn't reliably fire mouseleave.
+    var clearBarReadouts = function () {};
+    // Set by CHART_ZOOM_SCRIPT once it wires up each chart panel; called by
+    // chartControlsScript's render() so switching scenes also resets zoom.
+    var resetChartZoom = function () {};
 
-      function normalize(deg) {
-        var a = deg % 360;
-        return a < 0 ? a + 360 : a;
-      }
+    ${wheelScript(WHEEL_TABS)}
 
-      function opacityForBaseAngle(baseAngle) {
-        var effective = normalize(baseAngle + rotation);
-        var delta = effective > 180 ? effective - 360 : effective;
-        return Math.max(0, Math.cos((delta * Math.PI) / 180));
-      }
+    ${chartControlsScript(TOP_N_OPTIONS)}
 
-      function updateOpacities() {
-        labels.forEach(function (el) {
-          var base = parseFloat(el.getAttribute('data-angle'));
-          el.style.opacity = String(opacityForBaseAngle(base));
-        });
-      }
+    ${BAR_READOUT_SCRIPT}
 
-      function updatePanels() {
-        var activeName = TAB_NAMES[normalize(-rotation) / STEP];
-        panels.forEach(function (panel) {
-          panel.style.display = panel.getAttribute('data-tab') === activeName ? 'flex' : 'none';
-        });
-      }
+    ${GRAPH_ZOOM_SCRIPT}
 
-      function spin(direction) {
-        if (spinning) return;
-        spinning = true;
-        rotation += direction * STEP;
-        wheel.style.setProperty('--wheel-rotation', rotation + 'deg');
-        updateOpacities();
-        setTimeout(function () {
-          updatePanels();
-        }, 350);
-        setTimeout(function () {
-          spinning = false;
-        }, 700);
-      }
+    ${GRAPH_STOPWORDS_TOGGLE_SCRIPT}
 
-      updateOpacities();
-      updatePanels();
-      wheel.addEventListener('click', function (event) {
-        var rect = wheel.getBoundingClientRect();
-        var center = rect.left + rect.width / 2;
-        spin(event.clientX >= center ? 1 : -1);
-      });
-      wheel.addEventListener('keydown', function (event) {
-        if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowRight') {
-          event.preventDefault();
-          spin(1);
-        } else if (event.key === 'ArrowLeft') {
-          event.preventDefault();
-          spin(-1);
-        }
-      });
-    })();
-
-    (function () {
-      var controls = document.querySelector('.chart-controls');
-      var modeButtons = Array.prototype.slice.call(document.querySelectorAll('[data-mode-button]'));
-      var topNButtons = Array.prototype.slice.call(document.querySelectorAll('[data-topn-button]'));
-      var hideSpaceCheckbox = document.querySelector('.hide-space-checkbox');
-      var hideStopwordsCheckbox = document.querySelector('.hide-stopwords-checkbox');
-      var datasets = ['words', 'words-no-stopwords', 'characters', 'characters-no-space'];
-      var scenes = {};
-      datasets.forEach(function (dataset) {
-        ${JSON.stringify(TOP_N_OPTIONS)}.forEach(function (n) {
-          var key = dataset + '-' + n;
-          scenes[key] = document.querySelector('[data-scene="' + key + '"]');
-        });
-      });
-
-      function activeDataset() {
-        if (controls.getAttribute('data-mode') === 'words') {
-          return hideStopwordsCheckbox.checked ? 'words-no-stopwords' : 'words';
-        }
-        return hideSpaceCheckbox.checked ? 'characters-no-space' : 'characters';
-      }
-
-      function activeSceneKey() {
-        return activeDataset() + '-' + controls.getAttribute('data-topn');
-      }
-
-      function render() {
-        var active = activeSceneKey();
-        Object.keys(scenes).forEach(function (key) {
-          scenes[key].style.display = key === active ? 'block' : 'none';
-        });
-      }
-
-      modeButtons.forEach(function (button) {
-        button.addEventListener('click', function () {
-          controls.setAttribute('data-mode', button.getAttribute('data-mode-button'));
-          modeButtons.forEach(function (b) {
-            b.classList.toggle('active', b === button);
-          });
-          render();
-        });
-      });
-
-      topNButtons.forEach(function (button) {
-        button.addEventListener('click', function () {
-          controls.setAttribute('data-topn', button.getAttribute('data-topn-button'));
-          topNButtons.forEach(function (b) {
-            b.classList.toggle('active', b === button);
-          });
-          render();
-        });
-      });
-
-      hideSpaceCheckbox.addEventListener('change', render);
-      hideStopwordsCheckbox.addEventListener('change', render);
-    })();
-
-    (function () {
-      // Hiding stop words swaps in a whole different node/edge set (and
-      // therefore a differently-shaped layout), not just a filtered view
-      // of the same one — so each scene gets its own <svg>, and each of
-      // those gets its own independent zoom/pan state, rather than one
-      // shared viewport trying to serve two unrelated layouts.
-      var svgs = Array.prototype.slice.call(document.querySelectorAll('.graph-svg'));
-
-      function setupGraphZoom(svg) {
-        var viewport = svg.querySelector('.graph-viewport');
-        var nodeGroups = Array.prototype.slice.call(svg.querySelectorAll('.graph-node-group'));
-        var MIN_SCALE = 0.5;
-        var MAX_SCALE = 4;
-        var CHAR_WIDTH_RATIO = 0.6; // average glyph width as a fraction of font-size
-        var scale = 1;
-        var translateX = 0;
-        var translateY = 0;
-        var dragging = false;
-        var dragStart = null;
-        var dragOrigin = null;
-
-        function applyTransform() {
-          viewport.setAttribute('transform', 'translate(' + translateX + ',' + translateY + ') scale(' + scale + ')');
-        }
-
-        function svgPoint(clientX, clientY) {
-          var pt = svg.createSVGPoint();
-          pt.x = clientX;
-          pt.y = clientY;
-          var ctm = svg.getScreenCTM();
-          return pt.matrixTransform(ctm.inverse());
-        }
-
-        function updateLabelVisibility() {
-          nodeGroups.forEach(function (group) {
-            var radius = parseFloat(group.getAttribute('data-radius'));
-            var fontSize = parseFloat(group.getAttribute('data-font-size'));
-            var word = group.getAttribute('data-word');
-            var onScreenRadius = radius * scale;
-            var estimatedTextWidth = word.length * fontSize * CHAR_WIDTH_RATIO;
-            var label = group.querySelector('.graph-label');
-            label.style.display = onScreenRadius * 2 >= estimatedTextWidth ? 'block' : 'none';
-          });
-        }
-
-        svg.addEventListener(
-          'wheel',
-          function (event) {
-            event.preventDefault();
-            var point = svgPoint(event.clientX, event.clientY);
-            var worldX = (point.x - translateX) / scale;
-            var worldY = (point.y - translateY) / scale;
-            var factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
-            var newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
-            translateX = point.x - worldX * newScale;
-            translateY = point.y - worldY * newScale;
-            scale = newScale;
-            applyTransform();
-            updateLabelVisibility();
-          },
-          { passive: false },
-        );
-
-        svg.addEventListener('mousedown', function (event) {
-          dragging = true;
-          dragStart = { x: event.clientX, y: event.clientY };
-          dragOrigin = { x: translateX, y: translateY };
-        });
-
-        window.addEventListener('mousemove', function (event) {
-          if (!dragging) return;
-          var start = svgPoint(dragStart.x, dragStart.y);
-          var current = svgPoint(event.clientX, event.clientY);
-          translateX = dragOrigin.x + (current.x - start.x);
-          translateY = dragOrigin.y + (current.y - start.y);
-          applyTransform();
-        });
-
-        window.addEventListener('mouseup', function () {
-          dragging = false;
-        });
-
-        applyTransform();
-        updateLabelVisibility();
-      }
-
-      svgs.forEach(setupGraphZoom);
-    })();
-
-    (function () {
-      var checkbox = document.querySelector('.hide-graph-stopwords-checkbox');
-      if (!checkbox) return;
-      var scenes = Array.prototype.slice.call(document.querySelectorAll('[data-graph-scene]'));
-
-      checkbox.addEventListener('change', function () {
-        var active = checkbox.checked ? 'graph-no-stopwords' : 'graph';
-        scenes.forEach(function (scene) {
-          scene.style.display = scene.getAttribute('data-graph-scene') === active ? 'block' : 'none';
-        });
-      });
-    })();
+    ${CHART_ZOOM_SCRIPT}
   </script>
 </body>
 </html>`;

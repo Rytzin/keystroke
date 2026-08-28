@@ -1,28 +1,55 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderDashboardPage } from '../web/page';
+import { renderDashboardPage, type DashboardData, type DatasetTotals } from '../web/page';
 
-test('renderDashboardPage renders a complete HTML document with the title and one bar per word', () => {
-  const html = renderDashboardPage({
-    topWords: [
-      { word: 'the', count: 800 },
-      { word: 'or', count: 400 },
-      { word: 'and', count: 300 },
-    ],
+const ZERO_TOTALS: DatasetTotals = { total: 0, distinct: 0 };
+
+// Absorbs the `totals` field (and any future DashboardData additions) so
+// individual tests only specify what they actually care about.
+function dashboardData(overrides: Partial<DashboardData>): DashboardData {
+  return {
+    topWords: [],
     topWordsNoStopWords: [],
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [],
     wordGraph: { nodes: [], edges: [] },
     wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+    totals: {
+      words: ZERO_TOTALS,
+      wordsNoStopWords: ZERO_TOTALS,
+      characters: ZERO_TOTALS,
+      charactersNoSpace: ZERO_TOTALS,
+    },
+    ...overrides,
+  };
+}
+
+// Extracts one <g class="chart-scene" data-scene="..."> element from
+// rendered HTML. Non-greedy up to the next data-scene= or the closing
+// </svg> — NOT up to the first </g>, since bar-groups now nest a </g>
+// inside every scene.
+function scene(html: string, id: string): string {
+  return html.match(new RegExp(`data-scene="${id}"[\\s\\S]*?(?=data-scene=|</svg>)`))?.[0] ?? '';
+}
+
+test('renderDashboardPage renders a complete HTML document with the title and one bar per word', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      topWords: [
+        { word: 'the', count: 800 },
+        { word: 'or', count: 400 },
+        { word: 'and', count: 300 },
+      ],
+    }),
+  );
 
   assert.match(html, /<!DOCTYPE html>/i);
   assert.match(html, /<svg/);
   assert.match(html, /Keystroke/);
   assert.match(html, />Insights</);
 
-  const words10Scene = html.match(/data-scene="words-10"[\s\S]*?<\/g>/)?.[0] ?? '';
+  const words10Scene = scene(html, 'words-10');
   const rectCount = (words10Scene.match(/<rect class="bar"/g) ?? []).length;
   assert.equal(rectCount, 3);
 
@@ -32,36 +59,19 @@ test('renderDashboardPage renders a complete HTML document with the title and on
 });
 
 test('renderDashboardPage renders the "All time" header metadata', () => {
-  const html = renderDashboardPage({
-    topWords: [{ word: 'the', count: 10 }],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(dashboardData({ topWords: [{ word: 'the', count: 10 }] }));
   assert.match(html, /All time/);
   assert.match(html, /class="header-meta"/);
 });
 
 test('renderDashboardPage escapes special characters in word labels', () => {
-  const html = renderDashboardPage({
-    topWords: [{ word: '<script>&"', count: 5 }],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(dashboardData({ topWords: [{ word: '<script>&"', count: 5 }] }));
   assert.match(html, /&lt;script&gt;&amp;&quot;/);
   assert.equal(html.includes('<script>&"'), false);
 });
 
 test('renderDashboardPage handles an empty word list without throwing', () => {
-  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [], wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] }, });
+  const html = renderDashboardPage(dashboardData({}));
   assert.match(html, /<!DOCTYPE html>/i);
   const rectCount = (html.match(/<rect class="bar"/g) ?? []).length;
   assert.equal(rectCount, 0);
@@ -69,12 +79,11 @@ test('renderDashboardPage handles an empty word list without throwing', () => {
 
 test('renderDashboardPage renders separate 10/25/50 scenes per dataset, slicing from the given data', () => {
   const topWords = Array.from({ length: 15 }, (_, i) => ({ word: `word${i}`, count: 100 - i }));
-  const html = renderDashboardPage({ topWords, topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [], wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] }, });
+  const html = renderDashboardPage(dashboardData({ topWords }));
 
   const countBars = (sceneId: string): number => {
-    const scene = html.match(new RegExp(`data-scene="${sceneId}"[\\s\\S]*?</g>`))?.[0] ?? '';
-    return (scene.match(/<rect class="bar"/g) ?? []).length;
+    const s = scene(html, sceneId);
+    return (s.match(/<rect class="bar"/g) ?? []).length;
   };
 
   assert.equal(countBars('words-10'), 10);
@@ -82,30 +91,81 @@ test('renderDashboardPage renders separate 10/25/50 scenes per dataset, slicing 
   assert.equal(countBars('words-50'), 15);
 });
 
-test('renderDashboardPage shows word labels only on the 10-item scene; 25/50 scenes drop labels and add hover tooltips', () => {
-  const topWords = Array.from({ length: 12 }, (_, i) => ({ word: `word${i}`, count: 100 - i }));
-  const html = renderDashboardPage({ topWords, topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [], wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] }, });
+test('renderDashboardPage shows word labels on the 10-item scene but hides them (not omits them) once a scene has enough bars to narrow the slots', () => {
+  const topWords = Array.from({ length: 30 }, (_, i) => ({ word: `word${i}`, count: 100 - i }));
+  const html = renderDashboardPage(dashboardData({ topWords }));
 
-  const scene = (sceneId: string): string => html.match(new RegExp(`data-scene="${sceneId}"[\\s\\S]*?</g>`))?.[0] ?? '';
+  const scene10 = scene(html, 'words-10');
+  assert.match(scene10, /class="word-label"[^>]*style="display: block"[^>]*>word0</);
 
-  assert.match(scene('words-10'), /class="word-label"[\s\S]*?>word0</);
+  // At 25/50 bars the label markup is still emitted (so client-side zoom can
+  // reveal it again once the visible window narrows) but hidden by default.
+  const scene25 = scene(html, 'words-25');
+  assert.match(scene25, /class="word-label"[^>]*style="display: none"[^>]*>word0</);
+  assert.match(scene25, /data-word="word0"[^>]*data-count="100"/);
 
-  const scene25 = scene('words-25');
-  assert.doesNotMatch(scene25, /class="word-label"/);
-  assert.match(scene25, /<title>word0: 100<\/title>/);
+  const scene50 = scene(html, 'words-50');
+  assert.match(scene50, /class="word-label"[^>]*style="display: none"[^>]*>word0</);
+});
+
+test('renderDashboardPage wraps each scene\'s gridlines in their own group so client-side zoom can rebuild them', () => {
+  const html = renderDashboardPage(dashboardData({ topWords: [{ word: 'the', count: 10 }] }));
+  const words10Scene = scene(html, 'words-10');
+  assert.match(words10Scene, /<g class="gridlines">[\s\S]*<line class="gridline"[\s\S]*<\/g>/);
+});
+
+test('renderDashboardPage wraps bars in a clipped group, separate from an unclipped labels group', () => {
+  const html = renderDashboardPage(
+    dashboardData({ topWords: [{ word: 'the', count: 800 }, { word: 'or', count: 400 }] }),
+  );
+  const words10Scene = scene(html, 'words-10');
+  assert.match(words10Scene, /<g class="bars" clip-path="url\(#insights-plot-clip\)">[\s\S]*<g class="bar-group"/);
+  assert.match(words10Scene, /<\/g><g class="labels">[\s\S]*class="word-label"/);
+  assert.match(html, /<clipPath id="insights-plot-clip">/);
+});
+
+test('renderDashboardPage gives the Struggle chart its own clip id, distinct from Insights', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      struggleWords: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }],
+    }),
+  );
+  assert.match(html, /<clipPath id="struggle-plot-clip">/);
+  const struggleScene = html.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  assert.match(struggleScene, /<g class="bars" clip-path="url\(#struggle-plot-clip\)">/);
+  assert.doesNotMatch(struggleScene, /insights-plot-clip/);
+});
+
+test('renderDashboardPage renders a zoom-status hint on the Insights chart and, when it has data, the Struggle chart', () => {
+  const withStruggle = renderDashboardPage(
+    dashboardData({
+      topWords: [{ word: 'the', count: 10 }],
+      struggleWords: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }],
+    }),
+  );
+  const insightsPanel = withStruggle.match(/data-tab="Insights"[\s\S]*?(?=data-tab="Struggle")/)?.[0] ?? '';
+  assert.match(insightsPanel, /<div class="zoom-status">Scroll to zoom/);
+  const strugglePanel = withStruggle.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  assert.match(strugglePanel, /<div class="zoom-status">Scroll to zoom/);
+
+  const emptyStruggle = renderDashboardPage(dashboardData({}));
+  const emptyStrugglePanel = emptyStruggle.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  assert.doesNotMatch(emptyStrugglePanel, /class="zoom-status"/);
+});
+
+test('renderDashboardPage gives both chart svgs a tabindex so keyboard zoom controls can focus them', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      topWords: [{ word: 'the', count: 10 }],
+      struggleWords: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }],
+    }),
+  );
+  const chartSvgCount = (html.match(/<svg class="chart-svg" tabindex="0"/g) ?? []).length;
+  assert.equal(chartSvgCount, 2);
 });
 
 test('renderDashboardPage renders a Top: 10/25/50 segmented control, defaulting to 10', () => {
-  const html = renderDashboardPage({
-    topWords: [{ word: 'the', count: 10 }],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(dashboardData({ topWords: [{ word: 'the', count: 10 }] }));
   assert.match(html, /data-topn-button="10"/);
   assert.match(html, /data-topn-button="25"/);
   assert.match(html, /data-topn-button="50"/);
@@ -114,15 +174,12 @@ test('renderDashboardPage renders a Top: 10/25/50 segmented control, defaulting 
 });
 
 test('renderDashboardPage renders the Words/Characters toggle and a "hide space" option', () => {
-  const html = renderDashboardPage({
-    topWords: [{ word: 'the', count: 10 }],
-    topWordsNoStopWords: [],
-    topCharacters: [{ word: 'Space', count: 50 }],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      topWords: [{ word: 'the', count: 10 }],
+      topCharacters: [{ word: 'Space', count: 50 }],
+    }),
+  );
   assert.match(html, /class="chart-controls"/);
   assert.match(html, /data-mode-button="words"/);
   assert.match(html, /data-mode-button="characters"/);
@@ -130,35 +187,24 @@ test('renderDashboardPage renders the Words/Characters toggle and a "hide space"
 });
 
 test('renderDashboardPage renders a "hide stop words" option that only shows in Words mode', () => {
-  const html = renderDashboardPage({
-    topWords: [{ word: 'the', count: 10 }],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(dashboardData({ topWords: [{ word: 'the', count: 10 }] }));
   assert.match(html, /class="hide-stopwords-checkbox"/);
   assert.match(html, /chart-controls\[data-mode='characters'\] \.hide-stopwords-toggle/);
 });
 
 test('renderDashboardPage renders topWordsNoStopWords as its own chart scene, separate from topWords', () => {
-  const html = renderDashboardPage({
-    topWords: [
-      { word: 'the', count: 50 },
-      { word: 'hi', count: 10 },
-    ],
-    topWordsNoStopWords: [{ word: 'hi', count: 10 }],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      topWords: [
+        { word: 'the', count: 50 },
+        { word: 'hi', count: 10 },
+      ],
+      topWordsNoStopWords: [{ word: 'hi', count: 10 }],
+    }),
+  );
 
-  const wordsScene = html.match(/data-scene="words-10"[\s\S]*?<\/g>/)?.[0] ?? '';
-  const noStopwordsScene = html.match(/data-scene="words-no-stopwords-10"[\s\S]*?<\/g>/)?.[0] ?? '';
+  const wordsScene = scene(html, 'words-10');
+  const noStopwordsScene = scene(html, 'words-no-stopwords-10');
 
   assert.match(wordsScene, />the</);
   assert.match(wordsScene, />hi</);
@@ -167,22 +213,20 @@ test('renderDashboardPage renders topWordsNoStopWords as its own chart scene, se
 });
 
 test('renderDashboardPage renders words, characters, and characters-no-space as separate chart scenes', () => {
-  const html = renderDashboardPage({
-    topWords: [{ word: 'the', count: 10 }],
-    topWordsNoStopWords: [],
-    topCharacters: [
-      { word: 'Space', count: 50 },
-      { word: 'E', count: 20 },
-    ],
-    topCharactersNoSpace: [{ word: 'E', count: 20 }],
-    struggleWords: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      topWords: [{ word: 'the', count: 10 }],
+      topCharacters: [
+        { word: 'Space', count: 50 },
+        { word: 'E', count: 20 },
+      ],
+      topCharactersNoSpace: [{ word: 'E', count: 20 }],
+    }),
+  );
 
-  const wordsScene = html.match(/data-scene="words-10"[\s\S]*?<\/g>/)?.[0] ?? '';
-  const charactersScene = html.match(/data-scene="characters-10"[\s\S]*?<\/g>/)?.[0] ?? '';
-  const noSpaceScene = html.match(/data-scene="characters-no-space-10"[\s\S]*?<\/g>/)?.[0] ?? '';
+  const wordsScene = scene(html, 'words-10');
+  const charactersScene = scene(html, 'characters-10');
+  const noSpaceScene = scene(html, 'characters-no-space-10');
 
   assert.match(wordsScene, />the</);
   assert.match(charactersScene, />Space</);
@@ -192,30 +236,25 @@ test('renderDashboardPage renders words, characters, and characters-no-space as 
 });
 
 test('renderDashboardPage includes a "Struggle" wheel tab', () => {
-  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [], wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] }, });
+  const html = renderDashboardPage(dashboardData({}));
   assert.match(html, /data-angle="72">Struggle</);
 });
 
-test('renderDashboardPage renders struggle words as bars with a tooltip of the raw timing/backspace numbers', () => {
-  const html = renderDashboardPage({
-    topWords: [],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [
-      { word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 },
-      { word: 'the', occurrences: 50, medianDeltaMs: 90, avgBackspaces: 0, score: 5 },
-    ],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+test('renderDashboardPage renders struggle words as bars carrying their raw timing/backspace numbers as data attributes', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      struggleWords: [
+        { word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 },
+        { word: 'the', occurrences: 50, medianDeltaMs: 90, avgBackspaces: 0, score: 5 },
+      ],
+    }),
+  );
 
   const struggleScene = html.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
   assert.match(struggleScene, />necessary</);
   assert.match(struggleScene, />the</);
-  assert.match(struggleScene, /412ms median gap/);
-  assert.match(struggleScene, /2\.5 backspaces per attempt/);
+  assert.match(struggleScene, /data-median-ms="412"/);
+  assert.match(struggleScene, /data-backspaces="2.5"/);
 
   const rectCount = (struggleScene.match(/<rect class="bar-struggle"/g) ?? []).length;
   assert.equal(rectCount, 2);
@@ -225,59 +264,43 @@ test('renderDashboardPage renders struggle words as bars with a tooltip of the r
 // --accent), not per-scene <linearGradient> ids — so the Insights and
 // Struggle tabs can never collide the way duplicate gradient ids once did.
 test('renderDashboardPage colors word bars and struggle bars with distinct, non-gradient fills', () => {
-  const html = renderDashboardPage({
-    topWords: [{ word: 'the', count: 10 }],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      topWords: [{ word: 'the', count: 10 }],
+      struggleWords: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }],
+    }),
+  );
   assert.match(html, /\.bar\s*\{[^}]*fill:\s*var\(--primary\)/);
   assert.match(html, /\.bar-struggle\s*\{[^}]*fill:\s*var\(--accent\)/);
   assert.equal(html.includes('<linearGradient'), false);
 });
 
 test('renderDashboardPage shows an empty-state message when there are no eligible struggle words', () => {
-  const html = renderDashboardPage({ topWords: [], topWordsNoStopWords: [], topCharacters: [], topCharactersNoSpace: [], struggleWords: [], wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] }, });
+  const html = renderDashboardPage(dashboardData({}));
   assert.match(html, /Not enough repeated words yet/);
 });
 
 test('renderDashboardPage includes a "Graph" wheel tab', () => {
-  const html = renderDashboardPage({
-    topWords: [],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(dashboardData({}));
   assert.match(html, />Graph</);
 });
 
 test('renderDashboardPage renders one circle per graph node and one line per graph edge', () => {
-  const html = renderDashboardPage({
-    topWords: [],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: {
-      nodes: [
-        { word: 'the', count: 50 },
-        { word: 'fox', count: 10 },
-        { word: 'dog', count: 8 },
-      ],
-      edges: [
-        { a: 'the', b: 'fox', weight: 5 },
-        { a: 'fox', b: 'dog', weight: 3 },
-      ],
-    },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      wordGraph: {
+        nodes: [
+          { word: 'the', count: 50 },
+          { word: 'fox', count: 10 },
+          { word: 'dog', count: 8 },
+        ],
+        edges: [
+          { a: 'the', b: 'fox', weight: 5 },
+          { a: 'fox', b: 'dog', weight: 3 },
+        ],
+      },
+    }),
+  );
 
   const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
   const circleCount = (graphScene.match(/<circle class="graph-node"/g) ?? []).length;
@@ -287,35 +310,21 @@ test('renderDashboardPage renders one circle per graph node and one line per gra
 });
 
 test('renderDashboardPage gives each graph node a hover tooltip with its word and count, no always-visible text label', () => {
-  const html = renderDashboardPage({
-    topWords: [],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: {
-      nodes: [{ word: 'the', count: 50 }],
-      edges: [],
-    },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      wordGraph: { nodes: [{ word: 'the', count: 50 }], edges: [] },
+    }),
+  );
   const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
   assert.match(graphScene, /<title>the: 50<\/title>/);
 });
 
 test('renderDashboardPage wraps the graph nodes/edges in a transformable viewport group', () => {
-  const html = renderDashboardPage({
-    topWords: [],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: {
-      nodes: [{ word: 'the', count: 50 }],
-      edges: [],
-    },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      wordGraph: { nodes: [{ word: 'the', count: 50 }], edges: [] },
+    }),
+  );
   const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
   assert.match(
     graphScene,
@@ -324,39 +333,28 @@ test('renderDashboardPage wraps the graph nodes/edges in a transformable viewpor
 });
 
 test('renderDashboardPage gives each graph node a hidden label carrying its word and radius', () => {
-  const html = renderDashboardPage({
-    topWords: [],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: {
-      nodes: [{ word: 'the', count: 50 }],
-      edges: [],
-    },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      wordGraph: { nodes: [{ word: 'the', count: 50 }], edges: [] },
+    }),
+  );
   const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
   assert.match(graphScene, /<g class="graph-node-group" data-radius="[0-9.]+" data-word="the"[^>]*>/);
   assert.match(graphScene, /<text class="graph-label"[^>]*style="display: none[^"]*"[^>]*>the<\/text>/);
 });
 
 test('renderDashboardPage scales each graph label\'s font size with its node radius, not a flat constant', () => {
-  const html = renderDashboardPage({
-    topWords: [],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: {
-      nodes: [
-        { word: 'the', count: 100 },
-        { word: 'rare', count: 1 },
-      ],
-      edges: [{ a: 'the', b: 'rare', weight: 5 }],
-    },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      wordGraph: {
+        nodes: [
+          { word: 'the', count: 100 },
+          { word: 'rare', count: 1 },
+        ],
+        edges: [{ a: 'the', b: 'rare', weight: 5 }],
+      },
+    }),
+  );
   const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
   const bigGroup = graphScene.match(/<g class="graph-node-group" data-radius="([0-9.]+)" data-word="the" data-font-size="([0-9.]+)">/);
   const smallGroup = graphScene.match(/<g class="graph-node-group" data-radius="([0-9.]+)" data-word="rare" data-font-size="([0-9.]+)">/);
@@ -369,29 +367,30 @@ test('renderDashboardPage scales each graph label\'s font size with its node rad
 });
 
 test('renderDashboardPage shows an empty-state message on the Graph tab when there are no nodes', () => {
-  const html = renderDashboardPage({
-    topWords: [],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(dashboardData({}));
   const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
   assert.match(graphScene, /Not enough word data yet/);
 });
 
 test('renderDashboardPage renders a "hide stop words" toggle on the Graph tab, defaulting to the with-stop-words scene visible', () => {
-  const html = renderDashboardPage({
-    topWords: [],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: { nodes: [{ word: 'the', count: 10 }, { word: 'fox', count: 5 }], edges: [{ a: 'the', b: 'fox', weight: 3 }] },
-    wordGraphNoStopWords: { nodes: [{ word: 'fox', count: 5 }, { word: 'dog', count: 4 }], edges: [{ a: 'fox', b: 'dog', weight: 2 }] },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      wordGraph: {
+        nodes: [
+          { word: 'the', count: 10 },
+          { word: 'fox', count: 5 },
+        ],
+        edges: [{ a: 'the', b: 'fox', weight: 3 }],
+      },
+      wordGraphNoStopWords: {
+        nodes: [
+          { word: 'fox', count: 5 },
+          { word: 'dog', count: 4 },
+        ],
+        edges: [{ a: 'fox', b: 'dog', weight: 2 }],
+      },
+    }),
+  );
   const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
   assert.match(graphScene, /class="hide-graph-stopwords-checkbox"/);
 
@@ -402,21 +401,24 @@ test('renderDashboardPage renders a "hide stop words" toggle on the Graph tab, d
 });
 
 test('renderDashboardPage renders the with-stop-words and no-stop-words graphs as distinct scenes with their own node sets', () => {
-  const html = renderDashboardPage({
-    topWords: [],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: {
-      nodes: [{ word: 'the', count: 10 }, { word: 'fox', count: 5 }],
-      edges: [{ a: 'the', b: 'fox', weight: 3 }],
-    },
-    wordGraphNoStopWords: {
-      nodes: [{ word: 'fox', count: 5 }, { word: 'dog', count: 4 }],
-      edges: [{ a: 'fox', b: 'dog', weight: 2 }],
-    },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      wordGraph: {
+        nodes: [
+          { word: 'the', count: 10 },
+          { word: 'fox', count: 5 },
+        ],
+        edges: [{ a: 'the', b: 'fox', weight: 3 }],
+      },
+      wordGraphNoStopWords: {
+        nodes: [
+          { word: 'fox', count: 5 },
+          { word: 'dog', count: 4 },
+        ],
+        edges: [{ a: 'fox', b: 'dog', weight: 2 }],
+      },
+    }),
+  );
   const withStopWordsScene = html.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '';
   const noStopWordsScene = html.match(/data-graph-scene="graph-no-stopwords"[\s\S]*?<\/svg>/)?.[0] ?? '';
 
@@ -427,15 +429,95 @@ test('renderDashboardPage renders the with-stop-words and no-stop-words graphs a
 });
 
 test('renderDashboardPage shows its own empty-state message on the no-stop-words graph scene when it alone has no nodes', () => {
-  const html = renderDashboardPage({
-    topWords: [],
-    topWordsNoStopWords: [],
-    topCharacters: [],
-    topCharactersNoSpace: [],
-    struggleWords: [],
-    wordGraph: { nodes: [{ word: 'the', count: 10 }, { word: 'it', count: 5 }], edges: [{ a: 'the', b: 'it', weight: 3 }] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-  });
+  const html = renderDashboardPage(
+    dashboardData({
+      wordGraph: {
+        nodes: [
+          { word: 'the', count: 10 },
+          { word: 'it', count: 5 },
+        ],
+        edges: [{ a: 'the', b: 'it', weight: 3 }],
+      },
+    }),
+  );
   const noStopWordsScene = html.match(/data-graph-scene="graph-no-stopwords"[\s\S]*/)?.[0] ?? '';
   assert.match(noStopWordsScene, /Not enough word data yet/);
+});
+
+test('renderDashboardPage gives each insight bar a hit target and rank/word/count data attributes, without inflating the visible bar count', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      topWords: [
+        { word: 'the', count: 800 },
+        { word: 'or', count: 400 },
+      ],
+    }),
+  );
+  const words10Scene = scene(html, 'words-10');
+  assert.match(words10Scene, /<g class="bar-group" data-word="the" data-count="800" data-rank="1">/);
+  assert.match(words10Scene, /<g class="bar-group" data-word="or" data-count="400" data-rank="2">/);
+
+  const barRectCount = (words10Scene.match(/<rect class="bar"/g) ?? []).length;
+  const hitRectCount = (words10Scene.match(/<rect class="bar-hit"/g) ?? []).length;
+  assert.equal(barRectCount, 2);
+  assert.equal(hitRectCount, 2);
+});
+
+test('renderDashboardPage annotates each chart scene with its dataset totals and unit', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      topWords: [
+        { word: 'the', count: 800 },
+        { word: 'or', count: 400 },
+      ],
+      topCharacters: [{ word: 'E', count: 50 }],
+      totals: {
+        words: { total: 1200, distinct: 2 },
+        wordsNoStopWords: ZERO_TOTALS,
+        characters: { total: 50, distinct: 1 },
+        charactersNoSpace: ZERO_TOTALS,
+      },
+    }),
+  );
+  const wordsScene = scene(html, 'words-10');
+  assert.match(wordsScene, /data-total="1200"/);
+  assert.match(wordsScene, /data-distinct="2"/);
+  assert.match(wordsScene, /data-top-count="800"/);
+  assert.match(wordsScene, /data-unit="words"/);
+
+  const charactersScene = scene(html, 'characters-10');
+  assert.match(charactersScene, /data-unit="keys"/);
+});
+
+test('renderDashboardPage renders a hover readout strip below the Insights chart', () => {
+  const html = renderDashboardPage(dashboardData({ topWords: [{ word: 'the', count: 10 }] }));
+  const insightsPanel = html.match(/data-tab="Insights"[\s\S]*?(?=data-tab="Struggle")/)?.[0] ?? '';
+  assert.match(insightsPanel, /<div class="bar-readout" data-readout="insights" role="status">/);
+});
+
+test('renderDashboardPage renders a hover readout strip below the Struggle chart when struggle words exist, but not in the empty state', () => {
+  const withWords = renderDashboardPage(
+    dashboardData({
+      struggleWords: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }],
+    }),
+  );
+  const struggleWithWords = withWords.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  assert.match(struggleWithWords, /<div class="bar-readout" data-readout="struggle" role="status">/);
+
+  const empty = renderDashboardPage(dashboardData({}));
+  const struggleEmpty = empty.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  assert.doesNotMatch(struggleEmpty, /class="bar-readout"/);
+});
+
+test('renderDashboardPage carries struggle score/occurrences alongside the timing data on each struggle bar-group', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      struggleWords: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }],
+    }),
+  );
+  const struggleScene = html.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  assert.match(
+    struggleScene,
+    /<g class="bar-group" data-word="necessary" data-count="87" data-rank="1"\s*\n\s*data-score="87" data-occurrences="4" data-median-ms="412" data-backspaces="2.5">/,
+  );
 });

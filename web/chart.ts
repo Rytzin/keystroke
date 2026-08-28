@@ -1,5 +1,10 @@
 import type { WordCount } from '../viewer/wordStats';
 
+// The client-side chart zoom (web/pageScript.ts's CHART_ZOOM_SCRIPT) restates
+// computeYAxisTicks and the bar-geometry math below in plain JS, so it can
+// recompute layout in-browser as the zoomed rank window changes without a
+// round trip to the server. Keep the two in sync if this math changes.
+
 export interface BarGeometry {
   word: string;
   count: number;
