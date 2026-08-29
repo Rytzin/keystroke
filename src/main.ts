@@ -11,13 +11,14 @@ writeFileSync(pidFilePath, String(process.pid));
 
 const writer = new SessionWriter(outDir);
 writer.start();
-startCapture(writer);
+const stopContextPolling = startCapture(writer);
 
 console.log(`Recording keystrokes to ${writer.getFilePath()}`);
 console.log('Press Ctrl+C in this terminal to stop (or run scripts/stop-capture.ps1).');
 
 process.on('SIGINT', () => {
   console.log('\nStopping capture...');
+  stopContextPolling();
   writer.stop();
   try {
     unlinkSync(pidFilePath);

@@ -1,4 +1,5 @@
 import type { DecodedEvent } from './sessionReader';
+import type { WindowContext } from '../src/activeWindow';
 import { keycodeName, isLetterKey, SPACE_KEYCODE, BACKSPACE_KEYCODE } from './keycodeNames';
 
 // A word is a run of letters, each typed within MAX_GAP_MS of the previous
@@ -18,6 +19,11 @@ export interface WordInstance {
   word: string;
   deltas: number[];
   backspaceCount: number;
+  context: WindowContext;
+}
+
+function sameContext(a: WindowContext, b: WindowContext): boolean {
+  return a.process === b.process && a.title === b.title;
 }
 
 export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
@@ -26,17 +32,28 @@ export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
   let lastLetterMs: number | null = null;
   let deltas: number[] = [];
   let backspaceCount = 0;
+  // Set alongside buffer's first letter; buffer.length > 0 implies this is
+  // non-null.
+  let bufferContext: WindowContext | null = null;
 
   function reset(): void {
     buffer = '';
     lastLetterMs = null;
     deltas = [];
     backspaceCount = 0;
+    bufferContext = null;
   }
 
   for (const event of events) {
     if (event.eventType !== 'down') {
       continue;
+    }
+
+    // A word can't span an app/window switch — same reasoning as a session
+    // boundary in aggregateViewer.ts, just triggered by a context change
+    // instead of a file boundary.
+    if (buffer.length > 0 && bufferContext !== null && !sameContext(bufferContext, event.context)) {
+      reset();
     }
 
     if (event.keycode === BACKSPACE_KEYCODE) {
@@ -48,8 +65,8 @@ export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
     }
 
     if (event.keycode === SPACE_KEYCODE) {
-      if (!event.isRepeat && buffer.length > 0) {
-        instances.push({ word: buffer, deltas, backspaceCount });
+      if (!event.isRepeat && buffer.length > 0 && bufferContext !== null) {
+        instances.push({ word: buffer, deltas, backspaceCount, context: bufferContext });
       }
       reset();
       continue;
@@ -69,6 +86,7 @@ export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
         deltas.push(event.absoluteMs - lastLetterMs);
       }
       buffer += keycodeName(event.keycode).toLowerCase();
+      bufferContext = event.context;
       lastLetterMs = event.absoluteMs;
       continue;
     }

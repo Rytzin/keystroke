@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
-import { encodeHeader, encodeEvent, type KeyEventRecord } from '../src/binaryFormat';
+import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from '../src/binaryFormat';
 import { listSessionFiles, buildAggregateSummary, formatAggregateSummary } from '../viewer/aggregateViewer';
 import { STOP_WORDS } from '../viewer/stopWords';
 
@@ -461,6 +461,82 @@ test('buildAggregateSummary computes a wordGraphNoStopWords that drops stop-word
   }
 });
 
+test('buildAggregateSummary computes a byProgram breakdown of key presses and top words per active process', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number, deltaMs: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs,
+    });
+    const H = 0x23;
+    const I = 0x17;
+    const B = 0x30;
+    const Y = 0x15;
+    const E = 0x12;
+    const SPACE = 0x0039;
+
+    const filePath = join(dir, '20260101T000000.klog');
+    writeFileSync(
+      filePath,
+      Buffer.concat([
+        encodeHeader(1000),
+        encodeContextRecord({ process: 'chrome.exe', title: 'Tab', deltaMs: 0 }),
+        encodeEvent(down(H, 0)),
+        encodeEvent(down(I, 100)),
+        encodeEvent(down(SPACE, 100)), // "hi" typed in chrome.exe
+        encodeContextRecord({ process: 'code.exe', title: 'main.ts', deltaMs: 0 }),
+        encodeEvent(down(B, 0)),
+        encodeEvent(down(Y, 100)),
+        encodeEvent(down(E, 100)),
+        encodeEvent(down(SPACE, 100)), // "bye" typed in code.exe
+      ]),
+    );
+
+    const summary = buildAggregateSummary([filePath]);
+    assert.equal(summary.byProgram.length, 2);
+    const chrome = summary.byProgram.find((p) => p.process === 'chrome.exe');
+    const code = summary.byProgram.find((p) => p.process === 'code.exe');
+    assert.equal(chrome?.keyPresses, 3);
+    assert.deepEqual(chrome?.topWords, [{ word: 'hi', count: 1 }]);
+    assert.equal(code?.keyPresses, 4);
+    assert.deepEqual(code?.topWords, [{ word: 'bye', count: 1 }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildAggregateSummary buckets key presses under "Unknown" for files with no context records', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs: 0,
+    });
+    const file = writeSessionFile(dir, '20260101T000000.klog', 1000, [down(0x001e), down(0x0039)]);
+
+    const summary = buildAggregateSummary([file]);
+    assert.deepEqual(
+      summary.byProgram.map((p) => p.process),
+      ['Unknown'],
+    );
+    assert.equal(summary.byProgram[0].keyPresses, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('formatAggregateSummary renders a readable summary with date range, top keys, and top words', () => {
   const summary = {
     sessionCount: 2,
@@ -483,6 +559,7 @@ test('formatAggregateSummary renders a readable summary with date range, top key
     struggleWords: [],
     wordGraph: { nodes: [], edges: [] },
     wordGraphNoStopWords: { nodes: [], edges: [] },
+    byProgram: [],
   };
   const text = formatAggregateSummary(summary);
   assert.match(text, /Sessions: 2/);
@@ -516,6 +593,7 @@ test('formatAggregateSummary omits date range and word section when there are no
     struggleWords: [],
     wordGraph: { nodes: [], edges: [] },
     wordGraphNoStopWords: { nodes: [], edges: [] },
+    byProgram: [],
   };
   const text = formatAggregateSummary(summary);
   assert.doesNotMatch(text, /Date range:/);

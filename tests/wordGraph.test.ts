@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { computeWordGraph, countAdjacentWordPairs, buildWordGraph } from '../viewer/wordGraph';
 import type { WordInstance } from '../viewer/wordStats';
 
+const CONTEXT = { process: 'Unknown', title: '' };
+
 function instance(word: string): WordInstance {
-  return { word, deltas: [], backspaceCount: 0 };
+  return { word, deltas: [], backspaceCount: 0, context: CONTEXT };
 }
 
 test('computeWordGraph counts word frequency as nodes', () => {

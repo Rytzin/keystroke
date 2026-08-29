@@ -1,7 +1,7 @@
 import { encodeVarint, decodeVarint } from './varint';
 
 const MAGIC_BYTES = Buffer.from('KLG', 'ascii');
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2;
 export const HEADER_LENGTH = 12;
 
 export interface KeyEventRecord {
@@ -12,6 +12,18 @@ export interface KeyEventRecord {
   alt: boolean;
   meta: boolean;
   keycode: number;
+  deltaMs: number;
+}
+
+// Marks a record as a context-change (active window) record rather than a
+// key event. Bits 1/2/4/8/16/32 are all spoken for by KeyEventRecord's flags
+// (see buildFlags below), so 0x40 is free and a v1 reader/file can never
+// produce it by accident.
+export const CONTEXT_FLAG = 0x40;
+
+export interface ContextRecord {
+  process: string;
+  title: string;
   deltaMs: number;
 }
 
@@ -72,4 +84,61 @@ export function decodeEvent(buf: Buffer, offset: number): { record: KeyEventReco
   const { value: deltaMs, bytesRead: varintBytes } = decodeVarint(buf, offset + 3);
   const record: KeyEventRecord = { ...parseFlags(flags), keycode, deltaMs };
   return { record, bytesRead: 3 + varintBytes };
+}
+
+function encodeString(value: string): Buffer {
+  const bytes = Buffer.from(value, 'utf8');
+  return Buffer.concat([encodeVarint(bytes.length), bytes]);
+}
+
+function decodeString(buf: Buffer, offset: number): { value: string; bytesRead: number } {
+  const { value: length, bytesRead: lengthBytes } = decodeVarint(buf, offset);
+  const start = offset + lengthBytes;
+  const end = start + length;
+  if (end > buf.length) {
+    throw new RangeError('Truncated string field');
+  }
+  return { value: buf.toString('utf8', start, end), bytesRead: lengthBytes + length };
+}
+
+export function encodeContextRecord(record: ContextRecord): Buffer {
+  const deltaBuf = encodeVarint(record.deltaMs);
+  const processBuf = encodeString(record.process);
+  const titleBuf = encodeString(record.title);
+  const buf = Buffer.alloc(1 + deltaBuf.length + processBuf.length + titleBuf.length);
+  buf.writeUInt8(CONTEXT_FLAG, 0);
+  let offset = 1;
+  deltaBuf.copy(buf, offset);
+  offset += deltaBuf.length;
+  processBuf.copy(buf, offset);
+  offset += processBuf.length;
+  titleBuf.copy(buf, offset);
+  return buf;
+}
+
+export function decodeContextRecord(buf: Buffer, offset: number): { record: ContextRecord; bytesRead: number } {
+  let cursor = offset + 1; // skip the flags byte — caller has already checked it's a context record
+  const { value: deltaMs, bytesRead: deltaBytes } = decodeVarint(buf, cursor);
+  cursor += deltaBytes;
+  const { value: process, bytesRead: processBytes } = decodeString(buf, cursor);
+  cursor += processBytes;
+  const { value: title, bytesRead: titleBytes } = decodeString(buf, cursor);
+  cursor += titleBytes;
+  return { record: { process, title, deltaMs }, bytesRead: cursor - offset };
+}
+
+export type DecodedRecord =
+  | { kind: 'key'; record: KeyEventRecord; bytesRead: number }
+  | { kind: 'context'; record: ContextRecord; bytesRead: number };
+
+// Single entry point for the session reader's decode loop: peeks the flags
+// byte to tell a context record from a key event, then delegates.
+export function decodeRecord(buf: Buffer, offset: number): DecodedRecord {
+  const flags = buf.readUInt8(offset);
+  if ((flags & CONTEXT_FLAG) !== 0) {
+    const { record, bytesRead } = decodeContextRecord(buf, offset);
+    return { kind: 'context', record, bytesRead };
+  }
+  const { record, bytesRead } = decodeEvent(buf, offset);
+  return { kind: 'key', record, bytesRead };
 }

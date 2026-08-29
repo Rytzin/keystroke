@@ -65,6 +65,7 @@ const bogusContribution: SerializedContribution = {
   wordCountsNoStopWords: [['bogus', 999]],
   edgeCountsNoStopWords: [],
   wordInstances: [],
+  programKeyPresses: [],
 };
 
 test('buildCachedAggregateSummary matches buildAggregateSummary on a fresh, uncached directory', () => {
@@ -100,7 +101,7 @@ test('buildCachedAggregateSummary reuses a cached contribution for an unchanged,
     const { file1 } = writeTwoFiles(dir);
     const stat = statSync(file1);
     saveCacheFile(defaultCachePath(dir), {
-      version: 1,
+      version: 2,
       files: {
         '20260101T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
       },
@@ -121,18 +122,18 @@ test('buildCachedAggregateSummary reuses a cached contribution for an unchanged,
   }
 });
 
-test('buildCachedAggregateSummary computes correct totals/distinct counts from a cache file written in the pre-existing SerializedContribution shape', () => {
+test('buildCachedAggregateSummary computes correct totals/distinct counts from a cached FileContribution', () => {
   // AggregateSummary's totalWords/distinctWords/etc. fields are derived
   // entirely inside mergeContributions, from FileContributions that can
-  // come from disk cache — so a cache file that predates those fields
-  // (this SerializedContribution literal has no new properties) must still
-  // produce correct totals without any cache version bump or migration.
+  // come from disk cache — so these totals must be correct regardless of
+  // whether a given file's contribution was freshly decoded or reused from
+  // a cache entry.
   const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
   try {
     const { file1 } = writeTwoFiles(dir);
     const stat = statSync(file1);
     saveCacheFile(defaultCachePath(dir), {
-      version: 1,
+      version: 2,
       files: {
         '20260101T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
       },
@@ -155,7 +156,7 @@ test('buildCachedAggregateSummary never trusts a cached entry for the most-recen
     const { file2 } = writeTwoFiles(dir);
     const stat = statSync(file2);
     saveCacheFile(defaultCachePath(dir), {
-      version: 1,
+      version: 2,
       files: {
         '20260102T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
       },
@@ -200,15 +201,59 @@ test('buildCachedAggregateSummary detects a genuinely changed non-hot file and r
   }
 });
 
+test('loadCacheFile discards a cache file written under an older version instead of trusting its shape', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const oldVersionPath = join(dir, 'old-version.json');
+    writeFileSync(
+      oldVersionPath,
+      JSON.stringify({ version: 1, files: { 'some.klog': { size: 1, mtimeMs: 1, contribution: bogusContribution } } }),
+    );
+    assert.deepEqual(loadCacheFile(oldVersionPath), { version: 2, files: {} });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildCachedAggregateSummary recomputes from scratch when the on-disk cache predates the current version', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const { file1 } = writeTwoFiles(dir);
+    const stat = statSync(file1);
+    writeFileSync(
+      defaultCachePath(dir),
+      JSON.stringify({
+        version: 1,
+        files: {
+          '20260101T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
+        },
+      }),
+    );
+
+    const summary = buildCachedAggregateSummary(dir);
+    assert.ok(
+      summary.topWords.some((w) => w.word === 'hi'),
+      'expected the v1 cache entry to be ignored and file1 recomputed from its real contents',
+    );
+    assert.equal(
+      summary.topWords.some((w) => w.word === 'bogus'),
+      false,
+      'a v1 cache entry must never be trusted, even with a matching size/mtime signature',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('loadCacheFile returns an empty cache for a missing or corrupt cache file, instead of throwing', () => {
   const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
   try {
     const missingPath = join(dir, 'does-not-exist.json');
-    assert.deepEqual(loadCacheFile(missingPath), { version: 1, files: {} });
+    assert.deepEqual(loadCacheFile(missingPath), { version: 2, files: {} });
 
     const corruptPath = join(dir, 'corrupt.json');
     writeFileSync(corruptPath, 'not valid json {{{');
-    assert.deepEqual(loadCacheFile(corruptPath), { version: 1, files: {} });
+    assert.deepEqual(loadCacheFile(corruptPath), { version: 2, files: {} });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -43,7 +43,7 @@ test('writes a header and event bytes that round-trip through decode', () => {
 
     const buf = readFileSync(writer.getFilePath());
     const header = decodeHeader(buf.subarray(0, 12));
-    assert.equal(header.version, 1);
+    assert.equal(header.version, 2);
 
     let offset = 12;
     const { record: first, bytesRead: firstLen } = decodeEvent(buf, offset);

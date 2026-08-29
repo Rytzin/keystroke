@@ -218,6 +218,34 @@ export const BAR_READOUT_SCRIPT = `
         }
       }
 
+      function clearProgramsReadout(readout) {
+        setText(readout, 'word', '—');
+        setText(readout, 'rank', '—');
+        setText(readout, 'count', '—');
+        setText(readout, 'share', '—');
+        setText(readout, 'topWords', '—');
+      }
+
+      function updateProgramsReadout(readout, group) {
+        var scene = group.closest('.chart-scene');
+        if (!scene) {
+          clearProgramsReadout(readout);
+          return;
+        }
+        var word = group.getAttribute('data-word');
+        var count = parseFloat(group.getAttribute('data-count'));
+        var rank = group.getAttribute('data-rank');
+        var distinct = parseFloat(scene.getAttribute('data-distinct'));
+        var total = parseFloat(scene.getAttribute('data-total'));
+        var topWordsText = group.getAttribute('data-top-words');
+
+        setText(readout, 'word', word);
+        setText(readout, 'rank', '#' + rank + ' of ' + distinct.toLocaleString() + ' programs');
+        setText(readout, 'count', count.toLocaleString());
+        setText(readout, 'share', total > 0 ? ((count / total) * 100).toFixed(1) + '%' : '—');
+        setText(readout, 'topWords', topWordsText || '—');
+      }
+
       function clearStruggleReadout(readout) {
         setText(readout, 'word', '—');
         setText(readout, 'rank', '—');
@@ -259,6 +287,8 @@ export const BAR_READOUT_SCRIPT = `
           clearHighlight(svg);
           if (kind === 'struggle') {
             clearStruggleReadout(readout);
+          } else if (kind === 'programs') {
+            clearProgramsReadout(readout);
           } else {
             clearInsightsReadout(readout);
           }
@@ -280,6 +310,8 @@ export const BAR_READOUT_SCRIPT = `
           group.classList.add('is-active');
           if (kind === 'struggle') {
             updateStruggleReadout(readout, group);
+          } else if (kind === 'programs') {
+            updateProgramsReadout(readout, group);
           } else {
             updateInsightsReadout(readout, group);
           }

@@ -1,6 +1,7 @@
 import type { WordCount } from '../viewer/wordStats';
 import type { StruggleWord } from '../viewer/struggleWords';
 import type { WordGraph } from '../viewer/wordGraph';
+import type { ProgramBreakdown } from '../viewer/aggregateViewer';
 import { computeChartLayout, tickToY, type BarGeometry } from './chart';
 import { computeGraphLayout } from './graphLayout';
 import {
@@ -70,7 +71,7 @@ function renderPlotClipDefs(clipId: string): string {
   return `<defs><clipPath id="${clipId}"><rect x="${MARGIN_LEFT}" y="${MARGIN_TOP}" width="${CHART_WIDTH}" height="${CHART_HEIGHT}" /></clipPath></defs>`;
 }
 
-const WHEEL_TABS = ['Insights', 'Struggle', 'Sessions', 'Pace', 'Graph'];
+const WHEEL_TABS = ['Insights', 'Struggle', 'Programs', 'Sessions', 'Pace', 'Graph'];
 const WHEEL_SIZE = 400;
 const WHEEL_BOTTOM_OFFSET = -270;
 const SPOKE_RADIUS = 160;
@@ -114,6 +115,7 @@ const TOP_N_OPTIONS = [10, 25, 50] as const;
 const DEFAULT_TOP_N = 10;
 const INSIGHTS_CLIP_ID = 'insights-plot-clip';
 const STRUGGLE_CLIP_ID = 'struggle-plot-clip';
+const PROGRAMS_CLIP_ID = 'programs-plot-clip';
 
 export interface DatasetTotals {
   total: number;
@@ -221,6 +223,36 @@ function renderStruggleScene(words: StruggleWord[]): string {
       </g>`;
 }
 
+function renderProgramBars(layout: ReturnType<typeof computeChartLayout>, programs: ProgramBreakdown[]): string {
+  const bars = layout.bars
+    .map((bar, index) => {
+      const source = programs[index];
+      const x = MARGIN_LEFT + bar.x;
+      const y = MARGIN_TOP + bar.y;
+      const topWordsText = source.topWords.map((w) => w.word).join(', ');
+      return `
+      <g class="bar-group" data-word="${escapeXml(source.process)}" data-count="${bar.count}" data-rank="${index + 1}"
+         data-words="${source.words}" data-top-words="${escapeXml(topWordsText)}">
+        <rect class="bar" x="${x}" y="${y}" width="${bar.width}" height="${bar.height}" rx="3" />
+        <rect class="bar-hit" x="${x}" y="${MARGIN_TOP}" width="${bar.width}" height="${CHART_HEIGHT}" />
+      </g>`;
+    })
+    .join('');
+  return `<g class="bars" clip-path="url(#${PROGRAMS_CLIP_ID})">${bars}</g><g class="labels">${renderBarLabels(layout.bars)}</g>`;
+}
+
+function renderProgramsScene(programs: ProgramBreakdown[]): string {
+  const entries = programs.map((p) => ({ word: p.process, count: p.keyPresses }));
+  const layout = computeChartLayout(entries, { chartWidth: CHART_WIDTH, chartHeight: CHART_HEIGHT });
+  const topTick = layout.yAxisTicks[layout.yAxisTicks.length - 1];
+  const totalKeyPresses = programs.reduce((sum, p) => sum + p.keyPresses, 0);
+  return `
+      <g class="chart-scene" data-scene="programs" data-total="${totalKeyPresses}" data-distinct="${programs.length}">
+        ${renderGridlines(layout.yAxisTicks, topTick)}
+        ${renderProgramBars(layout, programs)}
+      </g>`;
+}
+
 const GRAPH_WIDTH = 900;
 const GRAPH_HEIGHT = 560;
 const GRAPH_MIN_FONT = 8;
@@ -290,7 +322,32 @@ function renderGraphScene(graph: WordGraph, graphNoStopWords: WordGraph): string
     </div>`;
 }
 
-function renderBarReadout(kind: 'insights' | 'struggle'): string {
+function renderBarReadout(kind: 'insights' | 'struggle' | 'programs'): string {
+  if (kind === 'programs') {
+    return `
+    <div class="bar-readout" data-readout="programs" role="status">
+      <div class="readout-cell">
+        <span class="readout-label">Program</span>
+        <span class="readout-value" data-readout-field="word">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label">Rank</span>
+        <span class="readout-value" data-readout-field="rank">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label">Key presses</span>
+        <span class="readout-value" data-readout-field="count">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label">Share</span>
+        <span class="readout-value" data-readout-field="share">&mdash;</span>
+      </div>
+      <div class="readout-cell">
+        <span class="readout-label">Top words</span>
+        <span class="readout-value" data-readout-field="topWords">&mdash;</span>
+      </div>
+    </div>`;
+  }
   if (kind === 'struggle') {
     return `
     <div class="bar-readout" data-readout="struggle" role="status">
@@ -353,6 +410,7 @@ export interface DashboardData {
   struggleWords: StruggleWord[];
   wordGraph: WordGraph;
   wordGraphNoStopWords: WordGraph;
+  byProgram: ProgramBreakdown[];
   totals: {
     words: DatasetTotals;
     wordsNoStopWords: DatasetTotals;
@@ -745,6 +803,17 @@ export function renderDashboardPage(data: DashboardData): string {
     ${renderBarReadout('struggle')}
     <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>`
         : `<p class="coming-soon">Not enough repeated words yet &mdash; a word needs to be typed at least twice before it can be scored.</p>`
+    }
+  </div>
+  <div class="tab-panel" data-tab="Programs" style="display: none">
+    ${
+      data.byProgram.length > 0
+        ? `<svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
+      ${renderPlotClipDefs(PROGRAMS_CLIP_ID)}
+      ${renderProgramsScene(data.byProgram)}
+    </svg>
+    ${renderBarReadout('programs')}`
+        : `<p class="coming-soon">Not enough program data yet &mdash; keep typing and the apps you use will show up here.</p>`
     }
   </div>
   <div class="tab-panel" data-tab="Sessions" style="display: none">

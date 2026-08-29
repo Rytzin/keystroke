@@ -15,6 +15,7 @@ function dashboardData(overrides: Partial<DashboardData>): DashboardData {
     struggleWords: [],
     wordGraph: { nodes: [], edges: [] },
     wordGraphNoStopWords: { nodes: [], edges: [] },
+    byProgram: [],
     totals: {
       words: ZERO_TOTALS,
       wordsNoStopWords: ZERO_TOTALS,
@@ -237,7 +238,13 @@ test('renderDashboardPage renders words, characters, and characters-no-space as 
 
 test('renderDashboardPage includes a "Struggle" wheel tab', () => {
   const html = renderDashboardPage(dashboardData({}));
-  assert.match(html, /data-angle="72">Struggle</);
+  assert.match(html, /data-angle="60">Struggle</);
+});
+
+test('renderDashboardPage includes a "Programs" wheel tab and panel', () => {
+  const html = renderDashboardPage(dashboardData({}));
+  assert.match(html, /data-angle="120">Programs</);
+  assert.match(html, /data-tab="Programs"/);
 });
 
 test('renderDashboardPage renders struggle words as bars carrying their raw timing/backspace numbers as data attributes', () => {

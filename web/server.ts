@@ -22,6 +22,7 @@ export function buildDashboardHtml(sessionsDir: string): string {
     struggleWords: summary.struggleWords,
     wordGraph: summary.wordGraph,
     wordGraphNoStopWords: summary.wordGraphNoStopWords,
+    byProgram: summary.byProgram,
     totals: {
       words: { total: summary.totalWords, distinct: summary.distinctWords },
       wordsNoStopWords: { total: summary.totalWordsNoStopWords, distinct: summary.distinctWordsNoStopWords },

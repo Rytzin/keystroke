@@ -23,6 +23,7 @@ export interface SerializedContribution {
   wordCountsNoStopWords: Array<[string, number]>;
   edgeCountsNoStopWords: Array<[string, number]>;
   wordInstances: WordInstance[];
+  programKeyPresses: Array<[string, number]>;
 }
 
 export interface CachedFileEntry {
@@ -32,7 +33,7 @@ export interface CachedFileEntry {
 }
 
 export interface CacheData {
-  version: 1;
+  version: 2;
   files: Record<string, CachedFileEntry>;
 }
 
@@ -48,6 +49,7 @@ function serializeContribution(contribution: FileContribution): SerializedContri
     wordCountsNoStopWords: [...contribution.wordCountsNoStopWords],
     edgeCountsNoStopWords: [...contribution.edgeCountsNoStopWords],
     wordInstances: contribution.wordInstances,
+    programKeyPresses: [...contribution.programKeyPresses],
   };
 }
 
@@ -63,6 +65,7 @@ function deserializeContribution(serialized: SerializedContribution): FileContri
     wordCountsNoStopWords: new Map(serialized.wordCountsNoStopWords),
     edgeCountsNoStopWords: new Map(serialized.edgeCountsNoStopWords),
     wordInstances: serialized.wordInstances,
+    programKeyPresses: new Map(serialized.programKeyPresses),
   };
 }
 
@@ -72,16 +75,19 @@ export function defaultCachePath(sessionsDir: string): string {
 
 export function loadCacheFile(cachePath: string): CacheData {
   if (!existsSync(cachePath)) {
-    return { version: 1, files: {} };
+    return { version: 2, files: {} };
   }
   try {
     const parsed = JSON.parse(readFileSync(cachePath, 'utf8'));
-    if (parsed && parsed.version === 1 && typeof parsed.files === 'object') {
+    if (parsed && parsed.version === 2 && typeof parsed.files === 'object') {
       return parsed as CacheData;
     }
-    return { version: 1, files: {} };
+    // A missing/older version (e.g. 1, from before per-program tracking
+    // existed) is discarded rather than migrated — every file gets
+    // recomputed once and the cache heals itself on the next build.
+    return { version: 2, files: {} };
   } catch {
-    return { version: 1, files: {} };
+    return { version: 2, files: {} };
   }
 }
 
@@ -143,7 +149,7 @@ export function buildCachedAggregateSummary(
     dirty = true;
   }
   if (dirty) {
-    saveCacheFile(cachePath, { version: 1, files: nextFiles });
+    saveCacheFile(cachePath, { version: 2, files: nextFiles });
   }
 
   return mergeContributions(contributions, options);

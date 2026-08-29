@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { computeStruggleWords } from '../viewer/struggleWords';
 import type { WordInstance } from '../viewer/wordStats';
 
+const CONTEXT = { process: 'Unknown', title: '' };
+
 function instance(word: string, deltas: number[], backspaceCount = 0): WordInstance {
-  return { word, deltas, backspaceCount };
+  return { word, deltas, backspaceCount, context: CONTEXT };
 }
 
 test('computeStruggleWords excludes words seen only once', () => {

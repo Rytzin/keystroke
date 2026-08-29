@@ -49,6 +49,14 @@ export interface AggregateSummary {
   struggleWords: StruggleWord[];
   wordGraph: WordGraph;
   wordGraphNoStopWords: WordGraph;
+  byProgram: ProgramBreakdown[];
+}
+
+export interface ProgramBreakdown {
+  process: string;
+  keyPresses: number;
+  words: number;
+  topWords: WordCount[];
 }
 
 function topNKeycodes(
@@ -83,6 +91,9 @@ export interface FileContribution {
   wordCountsNoStopWords: Map<string, number>;
   edgeCountsNoStopWords: Map<string, number>;
   wordInstances: WordInstance[];
+  // Not derivable from wordInstances (which only cover completed words) —
+  // this counts every key press, per foreground process.
+  programKeyPresses: Map<string, number>;
 }
 
 export function computeFileContribution(filePath: string): FileContribution {
@@ -95,6 +106,7 @@ export function computeFileContribution(filePath: string): FileContribution {
   const edgeCounts = new Map<string, number>();
   const wordCountsNoStopWords = new Map<string, number>();
   const edgeCountsNoStopWords = new Map<string, number>();
+  const programKeyPresses = new Map<string, number>();
 
   totalEvents += events.length;
   for (const event of events) {
@@ -107,6 +119,7 @@ export function computeFileContribution(filePath: string): FileContribution {
     }
     totalKeyPresses += 1;
     keycodeCounts.set(event.keycode, (keycodeCounts.get(event.keycode) ?? 0) + 1);
+    programKeyPresses.set(event.context.process, (programKeyPresses.get(event.context.process) ?? 0) + 1);
   }
 
   // A word (and a struggle-timing instance) can't span a session
@@ -148,6 +161,7 @@ export function computeFileContribution(filePath: string): FileContribution {
     wordCountsNoStopWords,
     edgeCountsNoStopWords,
     wordInstances: instances,
+    programKeyPresses,
   };
 }
 
@@ -173,6 +187,7 @@ export function mergeContributions(
   const wordCountsNoStopWords = new Map<string, number>();
   const edgeCountsNoStopWords = new Map<string, number>();
   const wordInstances: WordInstance[] = [];
+  const programKeyPresses = new Map<string, number>();
 
   for (const contribution of contributions) {
     if (earliestStartMs === null || contribution.startEpochMs < earliestStartMs) {
@@ -190,6 +205,7 @@ export function mergeContributions(
     addCounts(wordCountsNoStopWords, contribution.wordCountsNoStopWords);
     addCounts(edgeCountsNoStopWords, contribution.edgeCountsNoStopWords);
     wordInstances.push(...contribution.wordInstances);
+    addCounts(programKeyPresses, contribution.programKeyPresses);
   }
 
   // Derived from wordCounts/keycodeCounts (not from wordCountsNoStopWords,
@@ -207,6 +223,24 @@ export function mergeContributions(
     }
   }
   const spaceCount = keycodeCounts.get(SPACE_KEYCODE) ?? 0;
+
+  const wordsByProgram = new Map<string, string[]>();
+  for (const instance of wordInstances) {
+    const list = wordsByProgram.get(instance.context.process) ?? [];
+    list.push(instance.word);
+    wordsByProgram.set(instance.context.process, list);
+  }
+  const byProgram: ProgramBreakdown[] = [...programKeyPresses.entries()]
+    .map(([process, keyPresses]) => {
+      const words = wordsByProgram.get(process) ?? [];
+      return {
+        process,
+        keyPresses,
+        words: words.length,
+        topWords: topWords(countWords(words), topLimit),
+      };
+    })
+    .sort((a, b) => b.keyPresses - a.keyPresses);
 
   return {
     sessionCount: contributions.length,
@@ -229,6 +263,7 @@ export function mergeContributions(
     struggleWords: computeStruggleWords(wordInstances),
     wordGraph: buildWordGraph(wordCounts, edgeCounts, options.wordGraph),
     wordGraphNoStopWords: buildWordGraph(wordCountsNoStopWords, edgeCountsNoStopWords, options.wordGraph),
+    byProgram,
   };
 }
 
@@ -259,6 +294,12 @@ export function formatAggregateSummary(summary: AggregateSummary): string {
     lines.push('Most used words:');
     for (const { word, count } of summary.topWords) {
       lines.push(`  ${word.padEnd(14)}${count}`);
+    }
+  }
+  if (summary.byProgram.length > 0) {
+    lines.push('By program:');
+    for (const { process: programName, keyPresses } of summary.byProgram) {
+      lines.push(`  ${programName.padEnd(20)}${keyPresses}`);
     }
   }
   return lines.join('\n');

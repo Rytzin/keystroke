@@ -14,7 +14,7 @@ test('header round-trips the start epoch and version', () => {
   const buf = encodeHeader(startEpochMs);
   assert.equal(buf.length, HEADER_LENGTH);
   const decoded = decodeHeader(buf);
-  assert.equal(decoded.version, 1);
+  assert.equal(decoded.version, 2);
   assert.equal(decoded.startEpochMs, startEpochMs);
 });
 

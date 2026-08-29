@@ -1,6 +1,7 @@
 import { openSync, writeSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
-import { encodeHeader, encodeEvent, type KeyEventRecord } from './binaryFormat';
+import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from './binaryFormat';
+import type { WindowContext } from './activeWindow';
 
 export interface RawKeyEvent {
   eventType: 'down' | 'up';
@@ -43,14 +44,28 @@ export class SessionWriter {
     if (this.fd === null) {
       throw new Error('SessionWriter has not been started or has been stopped');
     }
-    const nowNs = this.clockFn();
-    const deltaMs = Math.floor(Number(nowNs - this.lastEventMonotonicNs) / 1_000_000);
-    this.lastEventMonotonicNs = nowNs;
-    const record: KeyEventRecord = { ...event, deltaMs };
+    const record: KeyEventRecord = { ...event, deltaMs: this.consumeDeltaMs() };
     this.buffer.push(encodeEvent(record));
     if (this.buffer.length >= FLUSH_EVENT_COUNT) {
       this.flush();
     }
+  }
+
+  recordContext(context: WindowContext): void {
+    if (this.fd === null) {
+      throw new Error('SessionWriter has not been started or has been stopped');
+    }
+    this.buffer.push(encodeContextRecord({ ...context, deltaMs: this.consumeDeltaMs() }));
+    if (this.buffer.length >= FLUSH_EVENT_COUNT) {
+      this.flush();
+    }
+  }
+
+  private consumeDeltaMs(): number {
+    const nowNs = this.clockFn();
+    const deltaMs = Math.floor(Number(nowNs - this.lastEventMonotonicNs) / 1_000_000);
+    this.lastEventMonotonicNs = nowNs;
+    return deltaMs;
   }
 
   flush(): void {
