@@ -247,6 +247,88 @@ test('renderDashboardPage includes a "Programs" wheel tab and panel', () => {
   assert.match(html, /data-tab="Programs"/);
 });
 
+test('renderDashboardPage shows an empty-state message on the Programs tab when there are no programs', () => {
+  const html = renderDashboardPage(dashboardData({}));
+  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  assert.match(programsPanel, /Not enough program data yet/);
+  assert.doesNotMatch(programsPanel, /class="program-list"/);
+});
+
+test('renderDashboardPage renders the Programs tab as a scrollable list, one row per program, with no leftover bar-chart scene', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      byProgram: [
+        { process: 'chrome', keyPresses: 500, words: 80, topWords: [{ word: 'the', count: 5 }], lastUsedMs: 3000 },
+        { process: 'code', keyPresses: 300, words: 40, topWords: [{ word: 'const', count: 4 }], lastUsedMs: 5000 },
+        { process: 'discord', keyPresses: 100, words: 10, topWords: [{ word: 'hi', count: 2 }], lastUsedMs: 1000 },
+      ],
+    }),
+  );
+  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+
+  assert.match(programsPanel, /<ul class="program-list"/);
+  assert.doesNotMatch(html, /data-scene="programs"/);
+
+  const rowCount = (programsPanel.match(/<li class="program-row"/g) ?? []).length;
+  assert.equal(rowCount, 3);
+  assert.match(programsPanel, />chrome</);
+  assert.match(programsPanel, />code</);
+  assert.match(programsPanel, />discord</);
+});
+
+test('renderDashboardPage carries both a most-used and a recently-used order on every program row via CSS custom properties', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      byProgram: [
+        // Most used: chrome (500), code (300), discord (100).
+        // Recently used: discord (5000), code (3000), chrome (1000).
+        { process: 'chrome', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 1000 },
+        { process: 'code', keyPresses: 300, words: 40, topWords: [], lastUsedMs: 3000 },
+        { process: 'discord', keyPresses: 100, words: 10, topWords: [], lastUsedMs: 5000 },
+      ],
+    }),
+  );
+  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+
+  const rowFor = (name: string): string =>
+    programsPanel.match(new RegExp(`<li class="program-row"[^>]*data-name="${name}"[^>]*>`))?.[0] ?? '';
+
+  assert.match(rowFor('chrome'), /--order-used: 1/);
+  assert.match(rowFor('chrome'), /--order-recent: 3/);
+  assert.match(rowFor('code'), /--order-used: 2/);
+  assert.match(rowFor('code'), /--order-recent: 2/);
+  assert.match(rowFor('discord'), /--order-used: 3/);
+  assert.match(rowFor('discord'), /--order-recent: 1/);
+});
+
+test('renderDashboardPage renders a Most used / Recently used sort toggle on the Programs tab, defaulting to Most used', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      byProgram: [{ process: 'chrome', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 1000 }],
+    }),
+  );
+  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  assert.match(programsPanel, /data-sort-button="used"/);
+  assert.match(programsPanel, /data-sort-button="recent"/);
+  const activeButton = programsPanel.match(/<button[^>]*data-sort-button="used"[^>]*>/)?.[0] ?? '';
+  assert.match(activeButton, /class="segment active"/);
+  assert.match(programsPanel, /<ul class="program-list" data-sort="used"/);
+});
+
+test('renderDashboardPage strips a trailing .exe from program names shown on the Programs tab', () => {
+  // byProgram entries are already display names by the time they reach
+  // page.ts (aggregateViewer strips ".exe"), but this guards against any
+  // future regression that starts passing raw process names straight
+  // through to rendering.
+  const html = renderDashboardPage(
+    dashboardData({
+      byProgram: [{ process: 'chrome', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 1000 }],
+    }),
+  );
+  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  assert.doesNotMatch(programsPanel, /\.exe/i);
+});
+
 test('renderDashboardPage renders struggle words as bars carrying their raw timing/backspace numbers as data attributes', () => {
   const html = renderDashboardPage(
     dashboardData({
@@ -526,5 +608,101 @@ test('renderDashboardPage carries struggle score/occurrences alongside the timin
   assert.match(
     struggleScene,
     /<g class="bar-group" data-word="necessary" data-count="87" data-rank="1"\s*\n\s*data-score="87" data-occurrences="4" data-median-ms="412" data-backspaces="2.5">/,
+  );
+});
+
+test('renderDashboardPage renders a program with a known icon as an img in its row', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      byProgram: [{ process: 'Opera', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 3000 }],
+      programIcons: new Map([['opera', 'data:image/png;base64,AAAA']]),
+    }),
+  );
+  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+
+  assert.match(programsPanel, /<img class="program-icon" src="data:image\/png;base64,AAAA"/);
+  // Decorative — the program name right beside it is the accessible label.
+  assert.match(programsPanel, /<img class="program-icon"[^>]*alt=""/);
+  assert.doesNotMatch(programsPanel, /program-icon-fallback/);
+});
+
+test('renderDashboardPage falls back to a tinted letter tile for a program with no icon', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      byProgram: [{ process: 'Discord.exe', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 3000 }],
+    }),
+  );
+  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+
+  assert.doesNotMatch(programsPanel, /<img class="program-icon"/);
+  const tile = programsPanel.match(/<span class="program-icon program-icon-fallback"[^>]*>.<\/span>/)?.[0] ?? '';
+  assert.match(tile, /--tint: hsl\(\d+ /);
+  assert.match(tile, />D<\/span>/);
+});
+
+test('the fallback tile tint is stable for a given program name across renders', () => {
+  const render = () =>
+    renderDashboardPage(
+      dashboardData({
+        byProgram: [{ process: 'Discord.exe', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
+      }),
+    ).match(/--tint: hsl\(\d+ [^)]*\)/)?.[0];
+
+  const tint = render();
+  assert.ok(tint, 'expected a tint to be rendered');
+  assert.equal(tint, render());
+});
+
+test('a program icon data URI is escaped, so a crafted value cannot break out of the src attribute', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      byProgram: [{ process: 'evil', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
+      programIcons: new Map([['evil', 'data:image/png;base64,A" onerror="alert(1)']]),
+    }),
+  );
+
+  assert.doesNotMatch(html, /onerror="alert\(1\)"/);
+  assert.match(html, /&quot; onerror=&quot;alert\(1\)/);
+});
+
+test('program icons are matched on the folded name, since rows carry display labels', () => {
+  // byProgram labels come out of aggregateViewer already stripped of ".exe"
+  // and may differ in case; the icon cache is keyed on the raw captured name.
+  const html = renderDashboardPage(
+    dashboardData({
+      byProgram: [{ process: 'Discord', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
+      programIcons: new Map([['discord', 'data:image/png;base64,BBBB']]),
+    }),
+  );
+
+  assert.match(html, /<img class="program-icon" src="data:image\/png;base64,BBBB"/);
+});
+
+test('the page ships styling for both icon forms, so neither renders unstyled', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      byProgram: [{ process: 'opera', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
+    }),
+  );
+  const styles = html.match(/<style>[\s\S]*?<\/style>/)?.[0] ?? '';
+
+  assert.match(styles, /\.program-icon\s*\{/);
+  assert.match(styles, /\.program-icon-fallback\s*\{/);
+  // The row is align-items: baseline, so without this the icon hangs below
+  // the program name.
+  assert.match(styles, /\.program-icon\s*\{[^}]*align-self:\s*center/);
+});
+
+test('hovering the list dims the icons of non-hovered rows, matching how their names dim', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      byProgram: [{ process: 'opera', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
+    }),
+  );
+  const styles = html.match(/<style>[\s\S]*?<\/style>/)?.[0] ?? '';
+
+  assert.match(
+    styles,
+    /\.program-list\.is-hovering \.program-row:not\(\.is-active\) \.program-icon\s*\{[^}]*opacity/,
   );
 });

@@ -218,34 +218,6 @@ export const BAR_READOUT_SCRIPT = `
         }
       }
 
-      function clearProgramsReadout(readout) {
-        setText(readout, 'word', '—');
-        setText(readout, 'rank', '—');
-        setText(readout, 'count', '—');
-        setText(readout, 'share', '—');
-        setText(readout, 'topWords', '—');
-      }
-
-      function updateProgramsReadout(readout, group) {
-        var scene = group.closest('.chart-scene');
-        if (!scene) {
-          clearProgramsReadout(readout);
-          return;
-        }
-        var word = group.getAttribute('data-word');
-        var count = parseFloat(group.getAttribute('data-count'));
-        var rank = group.getAttribute('data-rank');
-        var distinct = parseFloat(scene.getAttribute('data-distinct'));
-        var total = parseFloat(scene.getAttribute('data-total'));
-        var topWordsText = group.getAttribute('data-top-words');
-
-        setText(readout, 'word', word);
-        setText(readout, 'rank', '#' + rank + ' of ' + distinct.toLocaleString() + ' programs');
-        setText(readout, 'count', count.toLocaleString());
-        setText(readout, 'share', total > 0 ? ((count / total) * 100).toFixed(1) + '%' : '—');
-        setText(readout, 'topWords', topWordsText || '—');
-      }
-
       function clearStruggleReadout(readout) {
         setText(readout, 'word', '—');
         setText(readout, 'rank', '—');
@@ -287,8 +259,6 @@ export const BAR_READOUT_SCRIPT = `
           clearHighlight(svg);
           if (kind === 'struggle') {
             clearStruggleReadout(readout);
-          } else if (kind === 'programs') {
-            clearProgramsReadout(readout);
           } else {
             clearInsightsReadout(readout);
           }
@@ -310,8 +280,6 @@ export const BAR_READOUT_SCRIPT = `
           group.classList.add('is-active');
           if (kind === 'struggle') {
             updateStruggleReadout(readout, group);
-          } else if (kind === 'programs') {
-            updateProgramsReadout(readout, group);
           } else {
             updateInsightsReadout(readout, group);
           }
@@ -783,4 +751,60 @@ export const CHART_ZOOM_SCRIPT = `
           if (typeof panel.chartZoomReset === 'function') panel.chartZoomReset();
         });
       };
+    })();`;
+
+// Programs tab: a scrollable list rather than a bar chart, so it reuses the
+// same "container gets is-hovering, item gets is-active" idiom as
+// BAR_READOUT_SCRIPT but reveals its stats inline on the row itself instead
+// of in a separate readout strip below — every row's stats are already in
+// the DOM (rendered server-side) and just toggle opacity, so rows never
+// change height and the list never reflows under the cursor.
+export const PROGRAM_LIST_SCRIPT = `
+    (function () {
+      var list = document.querySelector('.program-list');
+      if (!list) return;
+      var controls = document.querySelector('.programs-controls');
+      var sortButtons = Array.prototype.slice.call(document.querySelectorAll('[data-sort-button]'));
+
+      function clearActive() {
+        list.classList.remove('is-hovering');
+        var active = list.querySelector('.program-row.is-active');
+        if (active) active.classList.remove('is-active');
+      }
+
+      function setActive(row) {
+        clearActive();
+        list.classList.add('is-hovering');
+        row.classList.add('is-active');
+      }
+
+      list.addEventListener('mouseover', function (event) {
+        var row = event.target.closest('.program-row');
+        if (!row) return;
+        setActive(row);
+      });
+      list.addEventListener('mouseleave', clearActive);
+
+      list.addEventListener('focusin', function (event) {
+        var row = event.target.closest('.program-row');
+        if (!row) return;
+        setActive(row);
+      });
+      list.addEventListener('focusout', function (event) {
+        var next = event.relatedTarget;
+        if (next && list.contains(next)) return;
+        clearActive();
+      });
+
+      if (controls) {
+        sortButtons.forEach(function (button) {
+          button.addEventListener('click', function () {
+            list.setAttribute('data-sort', button.getAttribute('data-sort-button'));
+            sortButtons.forEach(function (b) {
+              b.classList.toggle('active', b === button);
+            });
+            list.scrollTop = 0;
+          });
+        });
+      }
     })();`;

@@ -7,6 +7,10 @@ import koffi from 'koffi';
 export interface WindowContext {
   process: string;
   title: string;
+  // Full image path, kept only so a program's icon can be extracted later —
+  // it is never written to the .klog. Absent whenever the process name could
+  // not be resolved, and on every non-Windows platform.
+  path?: string;
 }
 
 const UNKNOWN_CONTEXT: WindowContext = { process: 'Unknown', title: '' };
@@ -100,7 +104,7 @@ function loadWin32Reader(): ForegroundWindowReader | null {
           return { process: 'Unknown', title };
         }
         const imagePath = trimNulTerminated(pathBuf.toString('utf16le', 0, sizeOut[0] * 2));
-        return { process: normalizeProcessName(imagePath), title };
+        return { process: normalizeProcessName(imagePath), title, path: imagePath };
       } finally {
         closeHandle(hProcess);
       }

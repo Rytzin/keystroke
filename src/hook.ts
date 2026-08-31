@@ -2,6 +2,7 @@ import { uIOhook } from 'uiohook-napi';
 import type { SessionWriter } from './sessionWriter';
 import { KeyRepeatTracker, toRawKeyEvent } from './hookEvents';
 import { readForegroundWindow, type WindowContext } from './activeWindow';
+import type { ProgramPathStore } from './programPaths';
 
 export const CONTEXT_POLL_INTERVAL_MS = 3000;
 
@@ -13,7 +14,11 @@ function contextsEqual(a: WindowContext, b: WindowContext): boolean {
 // polling the foreground window can never add latency to keystroke capture.
 // Exported (and given an injectable readContext) so it can be tested without
 // touching the real native uiohook keyboard hook.
-export function startContextPolling(writer: SessionWriter, readContext: () => WindowContext): () => void {
+export function startContextPolling(
+  writer: SessionWriter,
+  readContext: () => WindowContext,
+  pathStore?: ProgramPathStore,
+): () => void {
   let lastContext: WindowContext | null = null;
 
   function sample(): void {
@@ -21,6 +26,9 @@ export function startContextPolling(writer: SessionWriter, readContext: () => Wi
     if (lastContext === null || !contextsEqual(lastContext, context)) {
       lastContext = context;
       writer.recordContext(context);
+      // Piggy-backs on the already-rare "context changed" branch, and is a no-op
+      // for a program that's already in the map — so this costs nothing per poll.
+      pathStore?.record(context.process, context.path);
     }
   }
 
@@ -29,7 +37,11 @@ export function startContextPolling(writer: SessionWriter, readContext: () => Wi
   return () => clearInterval(timer);
 }
 
-export function startCapture(writer: SessionWriter, readContext: () => WindowContext = readForegroundWindow): () => void {
+export function startCapture(
+  writer: SessionWriter,
+  readContext: () => WindowContext = readForegroundWindow,
+  pathStore?: ProgramPathStore,
+): () => void {
   const tracker = new KeyRepeatTracker();
 
   uIOhook.on('keydown', (e) => {
@@ -43,5 +55,5 @@ export function startCapture(writer: SessionWriter, readContext: () => WindowCon
   });
 
   uIOhook.start();
-  return startContextPolling(writer, readContext);
+  return startContextPolling(writer, readContext, pathStore);
 }

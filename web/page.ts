@@ -2,6 +2,7 @@ import type { WordCount } from '../viewer/wordStats';
 import type { StruggleWord } from '../viewer/struggleWords';
 import type { WordGraph } from '../viewer/wordGraph';
 import type { ProgramBreakdown } from '../viewer/aggregateViewer';
+import { programFoldKey } from '../viewer/programName';
 import { computeChartLayout, tickToY, type BarGeometry } from './chart';
 import { computeGraphLayout } from './graphLayout';
 import {
@@ -11,6 +12,7 @@ import {
   GRAPH_ZOOM_SCRIPT,
   GRAPH_STOPWORDS_TOGGLE_SCRIPT,
   CHART_ZOOM_SCRIPT,
+  PROGRAM_LIST_SCRIPT,
 } from './pageScript';
 
 const MARGIN_LEFT = 70;
@@ -115,7 +117,6 @@ const TOP_N_OPTIONS = [10, 25, 50] as const;
 const DEFAULT_TOP_N = 10;
 const INSIGHTS_CLIP_ID = 'insights-plot-clip';
 const STRUGGLE_CLIP_ID = 'struggle-plot-clip';
-const PROGRAMS_CLIP_ID = 'programs-plot-clip';
 
 export interface DatasetTotals {
   total: number;
@@ -223,34 +224,80 @@ function renderStruggleScene(words: StruggleWord[]): string {
       </g>`;
 }
 
-function renderProgramBars(layout: ReturnType<typeof computeChartLayout>, programs: ProgramBreakdown[]): string {
-  const bars = layout.bars
-    .map((bar, index) => {
-      const source = programs[index];
-      const x = MARGIN_LEFT + bar.x;
-      const y = MARGIN_TOP + bar.y;
-      const topWordsText = source.topWords.map((w) => w.word).join(', ');
-      return `
-      <g class="bar-group" data-word="${escapeXml(source.process)}" data-count="${bar.count}" data-rank="${index + 1}"
-         data-words="${source.words}" data-top-words="${escapeXml(topWordsText)}">
-        <rect class="bar" x="${x}" y="${y}" width="${bar.width}" height="${bar.height}" rx="3" />
-        <rect class="bar-hit" x="${x}" y="${MARGIN_TOP}" width="${bar.width}" height="${CHART_HEIGHT}" />
-      </g>`;
-    })
-    .join('');
-  return `<g class="bars" clip-path="url(#${PROGRAMS_CLIP_ID})">${bars}</g><g class="labels">${renderBarLabels(layout.bars)}</g>`;
+// Deterministic hue from the program name, so a program without an icon keeps
+// the same colour on every render rather than flickering between reloads.
+function fallbackHue(name: string): number {
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash) % 360;
 }
 
-function renderProgramsScene(programs: ProgramBreakdown[]): string {
-  const entries = programs.map((p) => ({ word: p.process, count: p.keyPresses }));
-  const layout = computeChartLayout(entries, { chartWidth: CHART_WIDTH, chartHeight: CHART_HEIGHT });
-  const topTick = layout.yAxisTicks[layout.yAxisTicks.length - 1];
-  const totalKeyPresses = programs.reduce((sum, p) => sum + p.keyPresses, 0);
+// The real Windows icon when we have one, otherwise a tinted initial. Both
+// occupy the same box, so the name column stays aligned either way.
+function renderProgramIcon(program: ProgramBreakdown, icon: string | undefined): string {
+  if (icon) {
+    return `<img class="program-icon" src="${escapeXml(icon)}" alt="" width="20" height="20" />`;
+  }
+  const initial = escapeXml(program.process.slice(0, 1)) || '?';
+  return `<span class="program-icon program-icon-fallback" style="--tint: hsl(${fallbackHue(program.process)} 45% 42%)" aria-hidden="true">${initial}</span>`;
+}
+
+function renderProgramRow(program: ProgramBreakdown, rank: number, distinct: number, orderUsed: number, orderRecent: number, icon: string | undefined): string {
+  const topWordsText = program.topWords.map((w) => w.word).join(', ');
+  const name = escapeXml(program.process);
   return `
-      <g class="chart-scene" data-scene="programs" data-total="${totalKeyPresses}" data-distinct="${programs.length}">
-        ${renderGridlines(layout.yAxisTicks, topTick)}
-        ${renderProgramBars(layout, programs)}
-      </g>`;
+    <li class="program-row" tabindex="0" style="--order-used: ${orderUsed}; --order-recent: ${orderRecent}"
+        data-name="${name}" data-count="${program.keyPresses}" data-rank="${rank}" data-distinct="${distinct}"
+        data-words="${program.words}" data-top-words="${escapeXml(topWordsText)}">
+      ${renderProgramIcon(program, icon)}
+      <span class="program-name">${name}</span>
+      <span class="program-stats">
+        <span class="program-stat"><span class="stat-label">Key presses</span><span class="stat-value">${program.keyPresses.toLocaleString()}</span></span>
+        <span class="program-stat"><span class="stat-label">Rank</span><span class="stat-value">#${rank} of ${distinct}</span></span>
+        <span class="program-stat"><span class="stat-label">Words</span><span class="stat-value">${program.words.toLocaleString()}</span></span>
+        <span class="program-stat program-stat-wide"><span class="stat-label">Top words</span><span class="stat-value">${escapeXml(topWordsText) || '&mdash;'}</span></span>
+      </span>
+    </li>`;
+}
+
+function renderProgramList(programs: ProgramBreakdown[], icons: Map<string, string>): string {
+  const distinct = programs.length;
+  const totalKeyPresses = programs.reduce((sum, p) => sum + p.keyPresses, 0);
+  // programs is already sorted by keyPresses desc (mergeContributions);
+  // recency order is computed here, once, so re-sorting on the client is
+  // pure CSS (`order`) instead of re-rendering the list.
+  const recentOrder = new Map(
+    [...programs]
+      .sort((a, b) => b.lastUsedMs - a.lastUsedMs)
+      .map((p, index) => [p.process, index + 1]),
+  );
+  const rows = programs
+    .map((program, index) =>
+      renderProgramRow(
+        program,
+        index + 1,
+        distinct,
+        index + 1,
+        recentOrder.get(program.process) ?? index + 1,
+        // Icons are keyed on the fold key because byProgram carries display
+        // labels (".exe" stripped, case folded) while the icon cache is keyed
+        // on the raw process name it was captured under.
+        icons.get(programFoldKey(program.process)),
+      ),
+    )
+    .join('');
+  return `
+    <div class="programs-controls">
+      <div class="segmented" role="group" aria-label="Sort programs">
+        <button type="button" class="segment active" data-sort-button="used">Most used</button>
+        <button type="button" class="segment" data-sort-button="recent">Recently used</button>
+      </div>
+    </div>
+    <ul class="program-list" data-sort="used" data-total="${totalKeyPresses}" data-distinct="${distinct}">
+      ${rows}
+    </ul>`;
 }
 
 const GRAPH_WIDTH = 900;
@@ -322,32 +369,7 @@ function renderGraphScene(graph: WordGraph, graphNoStopWords: WordGraph): string
     </div>`;
 }
 
-function renderBarReadout(kind: 'insights' | 'struggle' | 'programs'): string {
-  if (kind === 'programs') {
-    return `
-    <div class="bar-readout" data-readout="programs" role="status">
-      <div class="readout-cell">
-        <span class="readout-label">Program</span>
-        <span class="readout-value" data-readout-field="word">&mdash;</span>
-      </div>
-      <div class="readout-cell">
-        <span class="readout-label">Rank</span>
-        <span class="readout-value" data-readout-field="rank">&mdash;</span>
-      </div>
-      <div class="readout-cell">
-        <span class="readout-label">Key presses</span>
-        <span class="readout-value" data-readout-field="count">&mdash;</span>
-      </div>
-      <div class="readout-cell">
-        <span class="readout-label">Share</span>
-        <span class="readout-value" data-readout-field="share">&mdash;</span>
-      </div>
-      <div class="readout-cell">
-        <span class="readout-label">Top words</span>
-        <span class="readout-value" data-readout-field="topWords">&mdash;</span>
-      </div>
-    </div>`;
-  }
+function renderBarReadout(kind: 'insights' | 'struggle'): string {
   if (kind === 'struggle') {
     return `
     <div class="bar-readout" data-readout="struggle" role="status">
@@ -411,6 +433,9 @@ export interface DashboardData {
   wordGraph: WordGraph;
   wordGraphNoStopWords: WordGraph;
   byProgram: ProgramBreakdown[];
+  // Program name (folded, see programFoldKey) -> PNG data URI. Absent entries
+  // simply render the fallback tile — icons are decoration, never required.
+  programIcons?: Map<string, string>;
   totals: {
     words: DatasetTotals;
     wordsNoStopWords: DatasetTotals;
@@ -501,6 +526,9 @@ export function renderDashboardPage(data: DashboardData): string {
   }
   .tab-panel[data-tab='Graph'] {
     padding-bottom: 10px;
+  }
+  .tab-panel[data-tab='Programs'] {
+    justify-content: flex-start;
   }
   .coming-soon {
     color: var(--text-muted);
@@ -600,6 +628,125 @@ export function renderDashboardPage(data: DashboardData): string {
     color: var(--text-muted);
   }
   .readout-value {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    color: var(--text);
+  }
+  .programs-controls {
+    flex: 0 0 auto;
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    max-width: min(1150px, 92vw);
+    box-sizing: border-box;
+    margin-bottom: 8px;
+  }
+  .program-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    max-width: min(1150px, 92vw);
+    overflow-y: auto;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    box-sizing: border-box;
+  }
+  .program-list[data-sort='used'] .program-row {
+    order: var(--order-used);
+  }
+  .program-list[data-sort='recent'] .program-row {
+    order: var(--order-recent);
+  }
+  .program-row {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 24px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    border-radius: var(--radius);
+    cursor: default;
+  }
+  .program-icon {
+    /* .program-row is align-items: baseline, which would leave an image
+       hanging below the text — these keep it centred and never squashed. */
+    flex: 0 0 auto;
+    align-self: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+  }
+  .program-icon-fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--tint);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #fff;
+    text-transform: uppercase;
+  }
+  .program-name {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    color: var(--text);
+    min-width: 160px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .program-name {
+      transition: color 150ms ease;
+    }
+    .program-icon {
+      transition: opacity 150ms ease;
+    }
+    .program-stats {
+      transition: opacity 150ms ease;
+    }
+  }
+  .program-list.is-hovering .program-row:not(.is-active) .program-name {
+    color: var(--text-muted);
+  }
+  .program-list.is-hovering .program-row:not(.is-active) .program-icon {
+    opacity: 0.45;
+  }
+  .program-row.is-active {
+    background: var(--surface);
+  }
+  .program-row:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  .program-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 24px;
+    opacity: 0;
+  }
+  .program-row.is-active .program-stats {
+    opacity: 1;
+  }
+  .program-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 90px;
+  }
+  .program-stat-wide {
+    max-width: 340px;
+  }
+  .program-stat-wide .stat-value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .stat-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+  }
+  .stat-value {
     font-family: var(--font-mono);
     font-size: 14px;
     color: var(--text);
@@ -808,11 +955,7 @@ export function renderDashboardPage(data: DashboardData): string {
   <div class="tab-panel" data-tab="Programs" style="display: none">
     ${
       data.byProgram.length > 0
-        ? `<svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
-      ${renderPlotClipDefs(PROGRAMS_CLIP_ID)}
-      ${renderProgramsScene(data.byProgram)}
-    </svg>
-    ${renderBarReadout('programs')}`
+        ? renderProgramList(data.byProgram, data.programIcons ?? new Map())
         : `<p class="coming-soon">Not enough program data yet &mdash; keep typing and the apps you use will show up here.</p>`
     }
   </div>
@@ -850,6 +993,8 @@ export function renderDashboardPage(data: DashboardData): string {
     ${GRAPH_STOPWORDS_TOGGLE_SCRIPT}
 
     ${CHART_ZOOM_SCRIPT}
+
+    ${PROGRAM_LIST_SCRIPT}
   </script>
 </body>
 </html>`;

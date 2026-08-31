@@ -500,12 +500,110 @@ test('buildAggregateSummary computes a byProgram breakdown of key presses and to
 
     const summary = buildAggregateSummary([filePath]);
     assert.equal(summary.byProgram.length, 2);
-    const chrome = summary.byProgram.find((p) => p.process === 'chrome.exe');
-    const code = summary.byProgram.find((p) => p.process === 'code.exe');
+    const chrome = summary.byProgram.find((p) => p.process === 'chrome');
+    const code = summary.byProgram.find((p) => p.process === 'code');
     assert.equal(chrome?.keyPresses, 3);
     assert.deepEqual(chrome?.topWords, [{ word: 'hi', count: 1 }]);
     assert.equal(code?.keyPresses, 4);
     assert.deepEqual(code?.topWords, [{ word: 'bye', count: 1 }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildAggregateSummary strips a trailing .exe from displayed program names', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number, deltaMs: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs,
+    });
+    const filePath = join(dir, '20260101T000000.klog');
+    writeFileSync(
+      filePath,
+      Buffer.concat([
+        encodeHeader(1000),
+        encodeContextRecord({ process: 'chrome.exe', title: 'Tab', deltaMs: 0 }),
+        encodeEvent(down(0x23, 0)),
+      ]),
+    );
+
+    const summary = buildAggregateSummary([filePath]);
+    assert.deepEqual(
+      summary.byProgram.map((p) => p.process),
+      ['chrome'],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildAggregateSummary folds case-variant program names into a single entry', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const H = 0x23;
+    const I = 0x17;
+    const B = 0x30;
+    const Y = 0x15;
+    const E = 0x12;
+    const SPACE = 0x0039;
+    const down = (keycode: number, deltaMs: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs,
+    });
+
+    // Words can't span a session boundary (mergeContributions runs word
+    // extraction per file), so each file types its own complete word — the
+    // point here is that the two files' *process names* differ only by
+    // case, not that a word spans them.
+    const file1 = join(dir, '20260101T000000.klog');
+    writeFileSync(
+      file1,
+      Buffer.concat([
+        encodeHeader(1000),
+        encodeContextRecord({ process: 'Chrome.exe', title: 'Tab', deltaMs: 0 }),
+        encodeEvent(down(H, 0)), // absoluteMs 1000
+        encodeEvent(down(I, 100)), // absoluteMs 1100
+        encodeEvent(down(SPACE, 100)), // completes "hi" — absoluteMs 1200
+      ]),
+    );
+    const file2 = join(dir, '20260102T000000.klog');
+    writeFileSync(
+      file2,
+      Buffer.concat([
+        encodeHeader(2000),
+        encodeContextRecord({ process: 'chrome.exe', title: 'Tab', deltaMs: 0 }),
+        encodeEvent(down(B, 0)), // absoluteMs 2000
+        encodeEvent(down(Y, 100)), // absoluteMs 2100
+        encodeEvent(down(E, 100)), // absoluteMs 2200
+        encodeEvent(down(SPACE, 100)), // completes "bye" — absoluteMs 2300
+      ]),
+    );
+
+    const summary = buildAggregateSummary([file1, file2]);
+    assert.equal(summary.byProgram.length, 1);
+    const chrome = summary.byProgram[0];
+    assert.equal(chrome.process, 'chrome');
+    assert.equal(chrome.keyPresses, 7);
+    assert.deepEqual(chrome.topWords, [
+      { word: 'hi', count: 1 },
+      { word: 'bye', count: 1 },
+    ]);
+    // The later file's last key press (absoluteMs 2300) sets the last-used
+    // timestamp, even though it's the lower-case variant of the name.
+    assert.equal(chrome.lastUsedMs, 2300);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

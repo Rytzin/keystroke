@@ -6,6 +6,7 @@ import { extractWordInstances, countWords, topWords, type WordCount, type WordIn
 import { computeStruggleWords, type StruggleWord } from './struggleWords';
 import { countAdjacentWordPairs, buildWordGraph, type WordGraph, type WordGraphOptions } from './wordGraph';
 import { STOP_WORDS } from './stopWords';
+import { programDisplayName, programFoldKey } from './programName';
 
 export function listSessionFiles(dir: string): string[] {
   let names: string[];
@@ -57,6 +58,9 @@ export interface ProgramBreakdown {
   keyPresses: number;
   words: number;
   topWords: WordCount[];
+  // Ordering only (Recently used vs Most used on the dashboard) — never
+  // rendered.
+  lastUsedMs: number;
 }
 
 function topNKeycodes(
@@ -94,6 +98,10 @@ export interface FileContribution {
   // Not derivable from wordInstances (which only cover completed words) —
   // this counts every key press, per foreground process.
   programKeyPresses: Map<string, number>;
+  // The latest absoluteMs a key was pressed while each raw process name was
+  // in the foreground — folded (case-insensitive, .exe stripped) at merge
+  // time, same as programKeyPresses.
+  programLastUsedMs: Map<string, number>;
 }
 
 export function computeFileContribution(filePath: string): FileContribution {
@@ -107,6 +115,7 @@ export function computeFileContribution(filePath: string): FileContribution {
   const wordCountsNoStopWords = new Map<string, number>();
   const edgeCountsNoStopWords = new Map<string, number>();
   const programKeyPresses = new Map<string, number>();
+  const programLastUsedMs = new Map<string, number>();
 
   totalEvents += events.length;
   for (const event of events) {
@@ -120,6 +129,10 @@ export function computeFileContribution(filePath: string): FileContribution {
     totalKeyPresses += 1;
     keycodeCounts.set(event.keycode, (keycodeCounts.get(event.keycode) ?? 0) + 1);
     programKeyPresses.set(event.context.process, (programKeyPresses.get(event.context.process) ?? 0) + 1);
+    programLastUsedMs.set(
+      event.context.process,
+      Math.max(programLastUsedMs.get(event.context.process) ?? 0, event.absoluteMs),
+    );
   }
 
   // A word (and a struggle-timing instance) can't span a session
@@ -162,6 +175,7 @@ export function computeFileContribution(filePath: string): FileContribution {
     edgeCountsNoStopWords,
     wordInstances: instances,
     programKeyPresses,
+    programLastUsedMs,
   };
 }
 
@@ -188,6 +202,7 @@ export function mergeContributions(
   const edgeCountsNoStopWords = new Map<string, number>();
   const wordInstances: WordInstance[] = [];
   const programKeyPresses = new Map<string, number>();
+  const programLastUsedMs = new Map<string, number>();
 
   for (const contribution of contributions) {
     if (earliestStartMs === null || contribution.startEpochMs < earliestStartMs) {
@@ -206,6 +221,9 @@ export function mergeContributions(
     addCounts(edgeCountsNoStopWords, contribution.edgeCountsNoStopWords);
     wordInstances.push(...contribution.wordInstances);
     addCounts(programKeyPresses, contribution.programKeyPresses);
+    for (const [process, lastUsedMs] of contribution.programLastUsedMs) {
+      programLastUsedMs.set(process, Math.max(programLastUsedMs.get(process) ?? 0, lastUsedMs));
+    }
   }
 
   // Derived from wordCounts/keycodeCounts (not from wordCountsNoStopWords,
@@ -230,16 +248,48 @@ export function mergeContributions(
     list.push(instance.word);
     wordsByProgram.set(instance.context.process, list);
   }
-  const byProgram: ProgramBreakdown[] = [...programKeyPresses.entries()]
-    .map(([process, keyPresses]) => {
-      const words = wordsByProgram.get(process) ?? [];
-      return {
-        process,
-        keyPresses,
-        words: words.length,
-        topWords: topWords(countWords(words), topLimit),
-      };
-    })
+
+  // programKeyPresses/wordsByProgram/programLastUsedMs are all keyed on the
+  // raw process name (e.g. "Chrome.exe" and "chrome.exe" are distinct keys)
+  // — fold them together here by display name, case-insensitively, so they
+  // show up as one program. The display label is taken from whichever raw
+  // variant contributed the most key presses, so an incidental casing quirk
+  // in one session doesn't override the spelling used everywhere else.
+  interface FoldedProgram {
+    label: string;
+    labelKeyPresses: number;
+    keyPresses: number;
+    lastUsedMs: number;
+    words: string[];
+  }
+  const folded = new Map<string, FoldedProgram>();
+  for (const [process, keyPresses] of programKeyPresses) {
+    const foldKey = programFoldKey(process);
+    const entry = folded.get(foldKey) ?? {
+      label: programDisplayName(process),
+      labelKeyPresses: 0,
+      keyPresses: 0,
+      lastUsedMs: 0,
+      words: [],
+    };
+    entry.keyPresses += keyPresses;
+    if (keyPresses > entry.labelKeyPresses) {
+      entry.labelKeyPresses = keyPresses;
+      entry.label = programDisplayName(process);
+    }
+    entry.lastUsedMs = Math.max(entry.lastUsedMs, programLastUsedMs.get(process) ?? 0);
+    entry.words.push(...(wordsByProgram.get(process) ?? []));
+    folded.set(foldKey, entry);
+  }
+
+  const byProgram: ProgramBreakdown[] = [...folded.values()]
+    .map((entry) => ({
+      process: entry.label,
+      keyPresses: entry.keyPresses,
+      words: entry.words.length,
+      topWords: topWords(countWords(entry.words), topLimit),
+      lastUsedMs: entry.lastUsedMs,
+    }))
     .sort((a, b) => b.keyPresses - a.keyPresses);
 
   return {

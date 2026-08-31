@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encodeHeader, encodeEvent, type KeyEventRecord } from '../src/binaryFormat';
+import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from '../src/binaryFormat';
 import { buildAggregateSummary } from '../viewer/aggregateViewer';
 import {
   buildCachedAggregateSummary,
@@ -66,6 +66,7 @@ const bogusContribution: SerializedContribution = {
   edgeCountsNoStopWords: [],
   wordInstances: [],
   programKeyPresses: [],
+  programLastUsedMs: [],
 };
 
 test('buildCachedAggregateSummary matches buildAggregateSummary on a fresh, uncached directory', () => {
@@ -101,7 +102,7 @@ test('buildCachedAggregateSummary reuses a cached contribution for an unchanged,
     const { file1 } = writeTwoFiles(dir);
     const stat = statSync(file1);
     saveCacheFile(defaultCachePath(dir), {
-      version: 2,
+      version: 3,
       files: {
         '20260101T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
       },
@@ -133,7 +134,7 @@ test('buildCachedAggregateSummary computes correct totals/distinct counts from a
     const { file1 } = writeTwoFiles(dir);
     const stat = statSync(file1);
     saveCacheFile(defaultCachePath(dir), {
-      version: 2,
+      version: 3,
       files: {
         '20260101T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
       },
@@ -156,7 +157,7 @@ test('buildCachedAggregateSummary never trusts a cached entry for the most-recen
     const { file2 } = writeTwoFiles(dir);
     const stat = statSync(file2);
     saveCacheFile(defaultCachePath(dir), {
-      version: 2,
+      version: 3,
       files: {
         '20260102T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
       },
@@ -209,7 +210,7 @@ test('loadCacheFile discards a cache file written under an older version instead
       oldVersionPath,
       JSON.stringify({ version: 1, files: { 'some.klog': { size: 1, mtimeMs: 1, contribution: bogusContribution } } }),
     );
-    assert.deepEqual(loadCacheFile(oldVersionPath), { version: 2, files: {} });
+    assert.deepEqual(loadCacheFile(oldVersionPath), { version: 3, files: {} });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -249,11 +250,11 @@ test('loadCacheFile returns an empty cache for a missing or corrupt cache file, 
   const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
   try {
     const missingPath = join(dir, 'does-not-exist.json');
-    assert.deepEqual(loadCacheFile(missingPath), { version: 2, files: {} });
+    assert.deepEqual(loadCacheFile(missingPath), { version: 3, files: {} });
 
     const corruptPath = join(dir, 'corrupt.json');
     writeFileSync(corruptPath, 'not valid json {{{');
-    assert.deepEqual(loadCacheFile(corruptPath), { version: 2, files: {} });
+    assert.deepEqual(loadCacheFile(corruptPath), { version: 3, files: {} });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -285,6 +286,40 @@ test('buildCachedAggregateSummary prunes cache entries for session files that no
     // it — the stale file1 entry should be pruned, not left behind forever.
     buildCachedAggregateSummary(dir);
     assert.deepEqual(Object.keys(loadCacheFile(defaultCachePath(dir)).files), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildCachedAggregateSummary preserves a program\'s last-used timestamp across a cache round-trip', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const filePath = join(dir, '20260101T000000.klog');
+    writeFileSync(
+      filePath,
+      Buffer.concat([
+        encodeHeader(1000),
+        encodeContextRecord({ process: 'chrome.exe', title: 'Tab', deltaMs: 0 }),
+        encodeEvent(down(H, 0)),
+        encodeEvent(down(I, 100)),
+        encodeEvent(down(SPACE, 100)),
+      ]),
+    );
+    // A second, later-named file so the one above is never the "hot" file
+    // and actually gets persisted to (and later read back from) the cache.
+    writeSessionFile(dir, '20260102T000000.klog', 2000, [down(B, 0), down(Y, 100), down(E, 100), down(SPACE, 100)]);
+
+    const first = buildCachedAggregateSummary(dir);
+    const firstChrome = first.byProgram.find((p) => p.process === 'chrome');
+    assert.ok(firstChrome, 'expected a "chrome" entry in the first build');
+    assert.ok(firstChrome!.lastUsedMs > 0);
+
+    // The second build reads file1's contribution back from the on-disk
+    // JSON cache (round-tripping programLastUsedMs through serialize →
+    // JSON.stringify → JSON.parse → deserialize) instead of decoding it.
+    const second = buildCachedAggregateSummary(dir);
+    const secondChrome = second.byProgram.find((p) => p.process === 'chrome');
+    assert.equal(secondChrome?.lastUsedMs, firstChrome!.lastUsedMs);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

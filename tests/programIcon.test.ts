@@ -1,0 +1,128 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  resolveProgramIcons,
+  iconCacheDir,
+  iconCacheKey,
+  extractIconsWithPowerShell,
+  type IconExtractor,
+} from '../viewer/programIcon';
+import { ProgramPathStore } from '../src/programPaths';
+
+function tempDir(): string {
+  return mkdtempSync(join(tmpdir(), 'klog-icon-'));
+}
+
+// A 1x1 PNG — small, and real enough to prove the bytes survive the round trip.
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+function neverCalled(): IconExtractor {
+  return () => {
+    throw new Error('extractor should not have been called');
+  };
+}
+
+test('iconCacheKey strips path separators and traversal out of a program name', () => {
+  assert.equal(iconCacheKey('Discord.exe'), 'Discord.exe');
+  assert.equal(iconCacheKey('../../etc/passwd'), '.._.._etc_passwd');
+  assert.equal(iconCacheKey('C:\\evil\\x.exe'), 'C__evil_x.exe');
+  assert.equal(iconCacheKey('sp ace & sym*bols'), 'sp_ace___sym_bols');
+});
+
+test('an icon already on disk is returned without invoking the extractor', () => {
+  const dir = tempDir();
+  mkdirSync(iconCacheDir(dir));
+  writeFileSync(join(iconCacheDir(dir), 'opera.png'), PNG);
+
+  const icons = resolveProgramIcons(dir, ['opera'], neverCalled());
+
+  assert.equal(icons.get('opera'), `data:image/png;base64,${PNG.toString('base64')}`);
+});
+
+test('a program marked as having no icon is never retried', () => {
+  const dir = tempDir();
+  mkdirSync(iconCacheDir(dir));
+  writeFileSync(join(iconCacheDir(dir), 'ghost.none'), '');
+  new ProgramPathStore(dir).record('ghost.exe', 'C:\\gone\\ghost.exe');
+
+  const icons = resolveProgramIcons(dir, ['ghost'], neverCalled());
+
+  assert.equal(icons.has('ghost'), false);
+});
+
+test('a freshly extracted icon is returned and cached to disk for next time', () => {
+  const dir = tempDir();
+  new ProgramPathStore(dir).record('opera.exe', 'C:\\opera\\opera.exe');
+
+  const first = resolveProgramIcons(dir, ['opera'], () => new Map([['opera', PNG]]));
+  assert.equal(first.get('opera'), `data:image/png;base64,${PNG.toString('base64')}`);
+
+  // Second call must be served from disk, with no extraction at all.
+  const second = resolveProgramIcons(dir, ['opera'], neverCalled());
+  assert.equal(second.get('opera'), first.get('opera'));
+});
+
+test('the extractor is asked only for programs that are actually missing', () => {
+  const dir = tempDir();
+  mkdirSync(iconCacheDir(dir));
+  writeFileSync(join(iconCacheDir(dir), 'opera.png'), PNG);
+  const store = new ProgramPathStore(dir);
+  store.record('opera.exe', 'C:\\opera\\opera.exe');
+  store.record('Discord.exe', 'C:\\d\\Discord.exe');
+
+  let asked: string[] = [];
+  resolveProgramIcons(dir, ['opera', 'discord'], (paths) => {
+    asked = [...paths.keys()];
+    return new Map([['discord', PNG]]);
+  });
+
+  assert.deepEqual(asked, ['discord']);
+});
+
+test('a program the extractor could not produce an icon for is marked, not retried', () => {
+  const dir = tempDir();
+  new ProgramPathStore(dir).record('ghost.exe', 'C:\\gone\\ghost.exe');
+
+  const icons = resolveProgramIcons(dir, ['ghost'], () => new Map());
+
+  assert.equal(icons.has('ghost'), false);
+  assert.ok(existsSync(join(iconCacheDir(dir), 'ghost.none')));
+  // The marker makes the next render skip it entirely.
+  assert.doesNotThrow(() => resolveProgramIcons(dir, ['ghost'], neverCalled()));
+});
+
+test('a program with no known path yet is skipped without a permanent marker', () => {
+  const dir = tempDir();
+
+  // No path recorded — the user simply hasn't switched to this app since the
+  // path store was added. Marking it .none would make the icon never appear.
+  const icons = resolveProgramIcons(dir, ['discord'], neverCalled());
+
+  assert.equal(icons.has('discord'), false);
+  const cached = existsSync(iconCacheDir(dir)) ? readdirSync(iconCacheDir(dir)) : [];
+  assert.deepEqual(cached, []);
+});
+
+test('an extractor that throws degrades to no icons instead of taking the page down', () => {
+  const dir = tempDir();
+  new ProgramPathStore(dir).record('opera.exe', 'C:\\opera\\opera.exe');
+
+  const icons = resolveProgramIcons(dir, ['opera'], () => {
+    throw new Error('powershell exploded');
+  });
+
+  assert.equal(icons.size, 0);
+});
+
+test('extractIconsWithPowerShell returns nothing on a non-Windows platform', () => {
+  if (process.platform === 'win32') {
+    return;
+  }
+  assert.equal(extractIconsWithPowerShell(new Map([['opera.exe', 'C:\\opera.exe']])).size, 0);
+});

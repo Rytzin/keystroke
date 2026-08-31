@@ -4,6 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { buildCachedAggregateSummary } from '../viewer/aggregateCache';
 import { keycodeName } from '../viewer/keycodeNames';
 import { renderDashboardPage } from './page';
+import { resolveProgramIcons } from '../viewer/programIcon';
+import { programFoldKey } from '../viewer/programName';
 import type { WordCount } from '../viewer/wordStats';
 
 const DEFAULT_PORT = 5347;
@@ -23,6 +25,9 @@ export function buildDashboardHtml(sessionsDir: string): string {
     wordGraph: summary.wordGraph,
     wordGraphNoStopWords: summary.wordGraphNoStopWords,
     byProgram: summary.byProgram,
+    // Only programs actually on the page, so an app the user no longer
+    // types in never costs an extraction.
+    programIcons: resolveProgramIcons(sessionsDir, summary.byProgram.map((p) => programFoldKey(p.process))),
     totals: {
       words: { total: summary.totalWords, distinct: summary.distinctWords },
       wordsNoStopWords: { total: summary.totalWordsNoStopWords, distinct: summary.distinctWordsNoStopWords },

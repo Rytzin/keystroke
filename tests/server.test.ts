@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encodeHeader, encodeEvent, type KeyEventRecord } from '../src/binaryFormat';
+import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from '../src/binaryFormat';
 import type { AddressInfo } from 'node:net';
 import { startServer, buildDashboardHtml } from '../web/server';
+import { iconCacheDir } from '../viewer/programIcon';
 
 test('startServer serves the rendered dashboard page over HTTP', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'klog-server-test-'));
@@ -110,6 +111,37 @@ test('startServer returns 404 for unknown paths', async () => {
     assert.equal(response.status, 404);
   } finally {
     server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildDashboardHtml feeds cached program icons into the page, keyed by folded name', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-server-icons-'));
+  try {
+    const down = (keycode: number, deltaMs: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs,
+    });
+    const H = 0x23;
+    writeFileSync(
+      join(dir, '20260101T000000.klog'),
+      Buffer.concat([encodeHeader(1000), encodeContextRecord({ process: 'Opera.exe', title: 't', deltaMs: 0 }), encodeEvent(down(H, 0))]),
+    );
+    // A pre-populated cache entry stands in for a real extraction, so this
+    // test never needs Windows or a PowerShell spawn.
+    mkdirSync(iconCacheDir(dir));
+    writeFileSync(join(iconCacheDir(dir), 'opera.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+
+    const html = buildDashboardHtml(dir);
+
+    assert.match(html, /<img class="program-icon" src="data:image\/png;base64,/);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
