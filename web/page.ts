@@ -2,6 +2,7 @@ import type { WordCount } from '../viewer/wordStats';
 import type { StruggleWord } from '../viewer/struggleWords';
 import type { WordGraph } from '../viewer/wordGraph';
 import type { ProgramBreakdown } from '../viewer/aggregateViewer';
+import type { SessionFile, ReadableSessionFile } from '../viewer/sessionTimeline';
 import { programFoldKey } from '../viewer/programName';
 import { computeChartLayout, tickToY, DEFAULT_BAR_GAP_RATIO, DEFAULT_TICK_COUNT, type BarGeometry } from './chart';
 import { computeGraphLayout } from './graphLayout';
@@ -14,6 +15,7 @@ import {
   STRUGGLE_FILTER_SCRIPT,
   chartZoomScript,
   PROGRAM_LIST_SCRIPT,
+  SESSION_LIST_SCRIPT,
   type ChartGeometry,
 } from './pageScript';
 
@@ -92,10 +94,6 @@ function renderPlotClipDefs(clipId: string): string {
   return `<defs><clipPath id="${clipId}"><rect x="${MARGIN_LEFT}" y="${MARGIN_TOP}" width="${CHART_WIDTH}" height="${CHART_HEIGHT}" /></clipPath></defs>`;
 }
 
-function comingSoonPanel(label: string): string {
-  return `<p class="coming-soon">${escapeXml(label)} &mdash; coming soon.</p>`;
-}
-
 function renderInsightsPanel(data: DashboardData): string {
   return `<svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
       ${renderPlotClipDefs(INSIGHTS_CLIP_ID)}
@@ -157,6 +155,243 @@ function renderProgramsPanel(data: DashboardData): string {
   return renderProgramList(data.byProgram, data.programIcons ?? new Map());
 }
 
+
+// ---------------------------------------------------------------------------
+// Sessions — a viewer for the .klog capture files themselves. Deliberately
+// carries no derived analytics (no words, no struggle scores): every number
+// and label below comes straight out of the file's own records, so this tab
+// answers "what is actually being captured" rather than "what does it mean".
+// ---------------------------------------------------------------------------
+
+// Two spans further apart than this get an explicit idle marker between them.
+// This is formatting of a raw deltaMs the file already contains, not a metric.
+const IDLE_GAP_MS = 15 * 60 * 1000;
+const STRIP_WIDTH = 360;
+const STRIP_HEIGHT = 22;
+// Every window log on the page, in total. A capture records roughly 400 window
+// switches a day, so without a ceiling this panel grows without bound as the
+// history does. Files are laid out newest first and spend the budget in that
+// order, so it is always the oldest captures that lose their expanded log —
+// their header row, activity strip and figures still render in full.
+export const SPAN_BUDGET = 5000;
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDuration(ms: number): string {
+  const totalMinutes = Math.round(ms / 60000);
+  if (totalMinutes < 1) return `${Math.round(ms / 1000)}s`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+}
+
+function formatClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatDay(ms: number): string {
+  return new Date(ms).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' });
+}
+
+function dayKey(ms: number): string {
+  return new Date(ms).toDateString();
+}
+
+// "22:51 -> 13:12" on a 22-hour file reads as though it ended before it
+// started; the suffix says which day the end time is actually on.
+function formatSpanRange(startMs: number, endMs: number): string {
+  const range = `${formatClock(startMs)} &rarr; ${formatClock(endMs)}`;
+  const days = Math.round(
+    (new Date(endMs).setHours(0, 0, 0, 0) - new Date(startMs).setHours(0, 0, 0, 0)) / (24 * 60 * 60 * 1000),
+  );
+  return days > 0 ? `${range} +${days}d` : range;
+}
+
+// The file's own key events bucketed across its own span. Bars are sqrt-scaled
+// so a 12-press bucket stays visible beside a 400-press one — the point is
+// where the file was busy and where it was idle, not the exact ratio.
+function renderActivityStrip(file: ReadableSessionFile): string {
+  const max = file.activity.reduce((m, n) => Math.max(m, n), 0);
+  if (max === 0) {
+    return `<span class="activity-strip activity-strip-empty">no keystrokes captured</span>`;
+  }
+  const slot = STRIP_WIDTH / file.activity.length;
+  const bars = file.activity
+    .map((count, index) => {
+      if (count === 0) return '';
+      const height = Math.max(1.5, Math.sqrt(count / max) * STRIP_HEIGHT);
+      const x = (index * slot).toFixed(2);
+      return `<rect x="${x}" y="${(STRIP_HEIGHT - height).toFixed(2)}" width="${Math.max(1, slot - 0.4).toFixed(2)}" height="${height.toFixed(2)}" />`;
+    })
+    .join('');
+  return `<svg class="activity-strip" width="${STRIP_WIDTH}" height="${STRIP_HEIGHT}" viewBox="0 0 ${STRIP_WIDTH} ${STRIP_HEIGHT}" role="img" aria-label="Keystrokes over the file's span"><g class="activity-bars">${bars}</g></svg>`;
+}
+
+// A program's PNG data URI is ~1.7KB and a capture holds thousands of window
+// switches, so inlining an <img> per row the way the Programs tab does would
+// repeat the same 37 icons across 1,903 rows — 3.1MB of duplicated base64.
+// Each icon is instead emitted once as a background-image rule and referenced
+// by an index class, which no process name can influence.
+class SpanIconSheet {
+  private readonly classNames = new Map<string, string>();
+  private readonly rules: string[] = [];
+
+  constructor(private readonly icons: Map<string, string>) {}
+
+  render(process: string): string {
+    const foldKey = programFoldKey(process);
+    const icon = this.icons.get(foldKey);
+    if (icon === undefined) {
+      const initial = escapeXml(process.slice(0, 1)) || '?';
+      return `<span class="program-icon program-icon-fallback" style="--tint: hsl(${fallbackHue(process)} 45% 42%)" aria-hidden="true">${initial}</span>`;
+    }
+    let className = this.classNames.get(foldKey);
+    if (className === undefined) {
+      className = `span-icon-${this.classNames.size}`;
+      this.classNames.set(foldKey, className);
+      this.rules.push(`.${className}{background-image:url("${icon}")}`);
+    }
+    return `<span class="program-icon span-icon ${className}" aria-hidden="true"></span>`;
+  }
+
+  // Emitted after the rows, once every icon actually used is known.
+  styleTag(): string {
+    return this.rules.length === 0 ? '' : `<style>${this.rules.join('')}</style>`;
+  }
+}
+
+// The chronological log: one row per context record, with day dividers and
+// idle markers interleaved so a file spanning 22 hours still reads in order.
+function renderSpanRows(file: ReadableSessionFile, sheet: SpanIconSheet, budget: number): string {
+  const rows: string[] = [];
+  let previousDay = '';
+  let previousEnd: number | null = null;
+  // Spans run oldest-first within a file, so the tail is the most recent
+  // activity — that is the half worth keeping when the budget bites, and the
+  // marker below sits at the top where the dropped ones would have been.
+  const omitted = Math.max(0, file.spans.length - budget);
+  const shown = file.spans.slice(omitted);
+  if (omitted > 0) {
+    rows.push(`<li class="session-idle">${omitted.toLocaleString()} earlier windows not shown</li>`);
+  }
+
+  for (const span of shown) {
+    const day = dayKey(span.startMs);
+    if (day !== previousDay) {
+      rows.push(`<li class="session-day">${escapeXml(formatDay(span.startMs))}</li>`);
+      previousDay = day;
+    } else if (previousEnd !== null && span.startMs - previousEnd > IDLE_GAP_MS) {
+      rows.push(`<li class="session-idle">idle ${escapeXml(formatDuration(span.startMs - previousEnd))}</li>`);
+    }
+    // Every span is always rendered, empty or not; the toggle only hides them
+    // with CSS, so nothing is ever lost from the log.
+    rows.push(`
+        <li class="session-span" data-keys="${span.keyPresses}">
+          <span class="span-time">${escapeXml(formatClock(span.startMs))}</span>
+          ${sheet.render(span.process)}
+          <span class="span-process">${escapeXml(span.process)}</span>
+          <span class="span-title">${escapeXml(span.title) || '&mdash;'}</span>
+          <span class="span-keys">${span.keyPresses.toLocaleString()}</span>
+        </li>`);
+    previousEnd = span.endMs;
+  }
+  return rows.join('');
+}
+
+function renderSessionBody(file: ReadableSessionFile, sheet: SpanIconSheet, budget: number): string {
+  if (file.spans.length === 0) {
+    return `<p class="session-note">This file holds nothing but a header &mdash; the capture started and stopped without recording a single record.</p>`;
+  }
+  if (budget <= 0) {
+    return `<p class="session-note">${file.contextSwitches.toLocaleString()} window switches recorded. The log is omitted here to keep the page small &mdash; newer captures are shown in full.</p>`;
+  }
+  return `
+      <ul class="session-spans hide-empty">${renderSpanRows(file, sheet, budget)}</ul>
+      <div class="session-footer">
+        <label class="toggle-label">
+          <input type="checkbox" class="hide-empty-spans-checkbox" checked />
+          Hide windows with no keystrokes
+        </label>
+        <span class="session-footer-count">${file.contextSwitches.toLocaleString()} window switches, ${file.emptySpans.toLocaleString()} of them with no keystrokes &middot; ${file.totalRecords.toLocaleString()} records in the file &middot; format v${file.formatVersion}</span>
+      </div>`;
+}
+
+function renderSessionFigure(label: string, value: string): string {
+  return `<span class="session-figure"><span class="stat-label">${label}</span><span class="stat-value">${value}</span></span>`;
+}
+
+function renderSessionRow(file: SessionFile, sheet: SpanIconSheet, budget: number): string {
+  if (file.kind === 'unreadable') {
+    return `
+    <li class="session-file session-file-unreadable">
+      <div class="session-head">
+        <span class="session-when">
+          <span class="session-date">Unreadable</span>
+          <span class="session-name">${escapeXml(file.fileName)}</span>
+        </span>
+        <span class="activity-strip activity-strip-empty">${escapeXml(file.reason)}</span>
+        <span class="session-figures">${renderSessionFigure('Size', formatBytes(file.fileBytes))}</span>
+      </div>
+    </li>`;
+  }
+  const span = file.endEpochMs - file.startEpochMs;
+  return `
+    <li class="session-file">
+      <details class="session-details">
+        <summary class="session-head">
+          <span class="session-when">
+            <span class="session-date">${escapeXml(formatDay(file.startEpochMs))}</span>
+            <span class="session-range">${formatSpanRange(file.startEpochMs, file.endEpochMs)}</span>
+            <span class="session-name">${escapeXml(file.fileName)}</span>
+          </span>
+          ${renderActivityStrip(file)}
+          <span class="session-figures">
+            ${renderSessionFigure('Span', formatDuration(span))}
+            ${renderSessionFigure('Key presses', file.keyPresses.toLocaleString())}
+            ${renderSessionFigure('Programs', String(file.distinctPrograms))}
+            ${renderSessionFigure('Size', formatBytes(file.fileBytes))}
+          </span>
+        </summary>
+        ${renderSessionBody(file, sheet, budget)}
+      </details>
+    </li>`;
+}
+
+function renderSessionsPanel(data: DashboardData): string {
+  const files = data.sessions ?? [];
+  if (files.length === 0) {
+    return `<p class="coming-soon">No capture files yet &mdash; run <span class="session-name">View Keystrokes.bat</span> and they will show up here.</p>`;
+  }
+  const sheet = new SpanIconSheet(data.programIcons ?? new Map());
+  const readable = files.filter((file): file is ReadableSessionFile => file.kind === 'ok');
+  const totalBytes = files.reduce((sum, file) => sum + file.fileBytes, 0);
+  const totalKeys = readable.reduce((sum, file) => sum + file.keyPresses, 0);
+  // Spent newest-first, so a long history costs the oldest files their log
+  // rather than truncating every file a little.
+  let budget = SPAN_BUDGET;
+  const rows = files
+    .map((file) => {
+      const row = renderSessionRow(file, sheet, budget);
+      if (file.kind === 'ok') {
+        budget = Math.max(0, budget - file.spans.length);
+      }
+      return row;
+    })
+    .join('');
+  return `
+    <div class="sessions-summary">
+      ${files.length.toLocaleString()} capture ${files.length === 1 ? 'file' : 'files'}
+      &middot; ${formatBytes(totalBytes)} on disk
+      &middot; ${totalKeys.toLocaleString()} key presses
+    </div>
+    <ul class="session-list">${rows}</ul>
+    ${sheet.styleTag()}`;
+}
+
 // One tab = one spoke on the wheel + one panel, derived from a single entry.
 // These were previously two hand-maintained lists 800 lines apart, and a
 // mismatch produced a spoke that rotated to a blank screen with no error.
@@ -170,8 +405,7 @@ const TABS: TabDescriptor[] = [
   { name: 'Insights', render: renderInsightsPanel },
   { name: 'Struggle', render: renderStrugglePanel },
   { name: 'Programs', render: renderProgramsPanel },
-  { name: 'Sessions', render: () => comingSoonPanel('Sessions view') },
-  { name: 'Pace', render: () => comingSoonPanel('Pace view') },
+  { name: 'Sessions', render: renderSessionsPanel },
   { name: 'Graph', render: renderGraphScene },
 ];
 
@@ -179,16 +413,44 @@ const WHEEL_TABS = TABS.map((tab) => tab.name);
 const WHEEL_SIZE = 400;
 const WHEEL_BOTTOM_OFFSET = -270;
 const SPOKE_RADIUS = 160;
+// Half the arc each label is centred on. 55deg of the 72deg slice leaves the
+// longest tab name room to curve without running into its neighbour.
+const SPOKE_ARC_SPAN = 55;
 
+// A point on the label circle, measured like a CSS rotation: 0 at the top of
+// the wheel, growing clockwise.
+function spokeArcPoint(degrees: number): string {
+  const radians = (degrees * Math.PI) / 180;
+  const x = WHEEL_SIZE / 2 + SPOKE_RADIUS * Math.sin(radians);
+  const y = WHEEL_SIZE / 2 - SPOKE_RADIUS * Math.cos(radians);
+  return `${x.toFixed(2)} ${y.toFixed(2)}`;
+}
+
+// Labels ride a circular path so their letters curve with the rim instead of
+// sitting on one straight, tilted baseline. <textPath> places each glyph and
+// keeps the font's own kerning, which hand-rotating a span per character
+// (with a guessed advance width) would not.
 function renderSpokes(): string {
   const step = 360 / WHEEL_TABS.length;
-  return WHEEL_TABS.map((tab, index) => {
+  const arcs = WHEEL_TABS.map((_tab, index) => {
+    const angle = index * step;
+    const from = spokeArcPoint(angle - SPOKE_ARC_SPAN);
+    const to = spokeArcPoint(angle + SPOKE_ARC_SPAN);
+    return `<path id="spoke-arc-${index}" d="M ${from} A ${SPOKE_RADIUS} ${SPOKE_RADIUS} 0 0 1 ${to}" />`;
+  }).join('');
+  // data-angle stays on the label itself: wheelScript's cosine fade reads it
+  // to dim the spokes that have rotated away from the top.
+  const labels = WHEEL_TABS.map((tab, index) => {
     const angle = index * step;
     return `
-      <div class="spoke" style="transform: rotate(${angle}deg) translate(0, -${SPOKE_RADIUS}px)">
-        <div class="spoke-label" data-angle="${angle}">${escapeXml(tab)}</div>
-      </div>`;
+      <text class="spoke-label" data-angle="${angle}" text-anchor="middle" dominant-baseline="middle"><title>${escapeXml(tab)}</title><textPath href="#spoke-arc-${index}" startOffset="50%">${escapeXml(tab)}</textPath></text>`;
   }).join('');
+  // Not aria-hidden: the per-label <title> keeps the tab names in the
+  // accessibility tree, the way the old label divs did.
+  return `
+    <svg class="wheel-labels" viewBox="0 0 ${WHEEL_SIZE} ${WHEEL_SIZE}">
+      <defs>${arcs}</defs>${labels}
+    </svg>`;
 }
 
 function renderBars(layout: ReturnType<typeof computeChartLayout>, clipId: string): string {
@@ -567,6 +829,10 @@ export interface DashboardData {
   wordGraphNoSingleLetters: WordGraph;
   wordGraphNoStopWordsNoSingleLetters: WordGraph;
   byProgram: ProgramBreakdown[];
+  // The .klog files themselves, newest first, for the Sessions tab. Read
+  // straight from disk rather than through the aggregate cache, so window
+  // titles never have to be persisted a second time.
+  sessions?: SessionFile[];
   // Program name (folded, see programFoldKey) -> PNG data URI. Absent entries
   // simply render the fallback tile — icons are decoration, never required.
   programIcons?: Map<string, string>;
@@ -644,10 +910,6 @@ export function renderDashboardPage(data: DashboardData): string {
   }
   @keyframes caret-blink {
     50% { opacity: 0; }
-  }
-  .header-meta {
-    font-size: 13px;
-    color: var(--text-muted);
   }
   .tab-panel {
     flex: 1;
@@ -925,23 +1187,19 @@ export function renderDashboardPage(data: DashboardData): string {
     outline: 2px solid var(--primary);
     outline-offset: 4px;
   }
-  .spoke {
+  .wheel-labels {
     position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 0;
-    height: 0;
+    inset: 0;
+    overflow: visible;
+    pointer-events: none;
   }
   .spoke-label {
-    position: absolute;
-    transform: translate(-50%, -50%);
+    fill: var(--text);
     font-family: var(--font-sans);
     font-size: 18px;
     font-weight: 700;
     letter-spacing: 1px;
     text-transform: uppercase;
-    color: var(--text);
-    white-space: nowrap;
   }
   @media (prefers-reduced-motion: no-preference) {
     .wheel {
@@ -1056,12 +1314,236 @@ export function renderDashboardPage(data: DashboardData): string {
     cursor: pointer;
     text-decoration: underline;
   }
+  /* ---- Sessions: a viewer for the .klog files ---- */
+  .tab-panel[data-tab='Sessions'] {
+    justify-content: flex-start;
+  }
+  .sessions-summary {
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: min(1150px, 92vw);
+    box-sizing: border-box;
+    padding: 0 14px 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .session-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    max-width: min(1150px, 92vw);
+    overflow-y: auto;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    box-sizing: border-box;
+  }
+  .session-file {
+    border-bottom: 1px solid var(--border);
+  }
+  .session-head {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 10px 14px;
+    cursor: pointer;
+    border-radius: var(--radius);
+    list-style: none;
+  }
+  /* The default disclosure triangle is replaced by one that can be styled and
+     kept vertically centred against a 22px-tall activity strip. */
+  .session-head::-webkit-details-marker {
+    display: none;
+  }
+  .session-head::before {
+    content: '';
+    flex: 0 0 auto;
+    width: 0;
+    height: 0;
+    border-left: 5px solid var(--text-muted);
+    border-top: 4px solid transparent;
+    border-bottom: 4px solid transparent;
+  }
+  .session-details[open] > .session-head::before {
+    transform: rotate(90deg);
+  }
+  .session-head:hover {
+    background: var(--surface);
+  }
+  .session-head:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+  }
+  .session-file-unreadable .session-head {
+    cursor: default;
+  }
+  .session-when {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 200px;
+  }
+  .session-date {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text);
+  }
+  .session-range {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .activity-strip {
+    flex: 0 1 auto;
+    max-width: 360px;
+    min-width: 0;
+    height: 22px;
+  }
+  .activity-bars {
+    fill: var(--primary);
+  }
+  .activity-strip-empty {
+    font-size: 11px;
+    font-style: italic;
+    color: var(--text-muted);
+  }
+  .session-file-unreadable .activity-strip-empty {
+    color: var(--accent);
+  }
+  .session-figures {
+    flex: 1 1 auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px 24px;
+  }
+  .session-figure {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 76px;
+  }
+  .session-name {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+    opacity: 0.75;
+  }
+  .session-note {
+    margin: 0;
+    padding: 8px 14px 12px 33px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .session-spans {
+    margin: 4px 14px 0 33px;
+    padding: 0 0 0 12px;
+    border-left: 1px solid var(--border);
+    list-style: none;
+    font-size: 12px;
+  }
+  /* Checked by default: 78% of the context records in a real capture are
+     windows that were focused without a key being pressed. They are always
+     rendered — the toggle only hides them, so nothing is lost. */
+  .session-spans.hide-empty .session-span[data-keys='0'] {
+    display: none;
+  }
+  .session-span {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 3px 0;
+  }
+  .session-span:hover {
+    background: var(--surface);
+  }
+  .span-time {
+    flex: 0 0 auto;
+    width: 42px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+  }
+  .session-span .program-icon {
+    width: 16px;
+    height: 16px;
+    font-size: 9px;
+  }
+  /* The image itself comes from a generated per-program rule (SpanIconSheet),
+     so the same data URI is sent once rather than once per row. */
+  .span-icon {
+    flex: 0 0 auto;
+    background-size: contain;
+    background-repeat: no-repeat;
+    background-position: center;
+  }
+  .span-process {
+    flex: 0 0 auto;
+    width: 150px;
+    font-family: var(--font-mono);
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .span-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .span-keys {
+    flex: 0 0 auto;
+    width: 64px;
+    font-family: var(--font-mono);
+    text-align: right;
+    color: var(--accent);
+  }
+  .session-span[data-keys='0'] .span-keys {
+    color: var(--text-muted);
+    opacity: 0.5;
+  }
+  .session-day {
+    margin-top: 6px;
+    padding: 4px 0;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--primary);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+  .session-idle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 0;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .session-idle::after {
+    content: '';
+    flex: 1 1 auto;
+    border-top: 1px dashed var(--border);
+  }
+  .session-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 20px;
+    margin: 8px 14px 0 33px;
+    padding: 8px 0 12px;
+  }
+  .session-footer-count {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
 </style>
 </head>
 <body>
   <div class="header-row">
     <div class="title">Keystroke</div>
-    <div class="header-meta">All time</div>
   </div>
   ${TABS.map(
     (tab, index) =>
@@ -1099,6 +1581,8 @@ export function renderDashboardPage(data: DashboardData): string {
     ${STRUGGLE_FILTER_SCRIPT}
 
     ${PROGRAM_LIST_SCRIPT}
+
+    ${SESSION_LIST_SCRIPT}
   </script>
 </body>
 </html>`;

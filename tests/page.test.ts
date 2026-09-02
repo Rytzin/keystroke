@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderDashboardPage, type DashboardData, type DatasetTotals } from '../web/page';
+import { renderDashboardPage, SPAN_BUDGET, type DashboardData, type DatasetTotals } from '../web/page';
+import { ACTIVITY_BUCKETS, type ContextSpan, type ReadableSessionFile, type SessionFile } from '../viewer/sessionTimeline';
 
 const ZERO_TOTALS: DatasetTotals = { total: 0, distinct: 0 };
 
@@ -69,12 +70,6 @@ test('renderDashboardPage renders a complete HTML document with the title and on
   assert.match(words10Scene, />the</);
   assert.match(words10Scene, />or</);
   assert.match(words10Scene, />and</);
-});
-
-test('renderDashboardPage renders the "All time" header metadata', () => {
-  const html = renderDashboardPage(dashboardData({ topWords: [{ word: 'the', count: 10 }] }));
-  assert.match(html, /All time/);
-  assert.match(html, /class="header-meta"/);
 });
 
 test('renderDashboardPage escapes special characters in word labels', () => {
@@ -250,12 +245,12 @@ test('renderDashboardPage renders words, characters, and characters-no-space as 
 
 test('renderDashboardPage includes a "Struggle" wheel tab', () => {
   const html = renderDashboardPage(dashboardData({}));
-  assert.match(html, /data-angle="60">Struggle</);
+  assert.match(html, /data-angle="72"[^>]*>(?:<title>Struggle<\/title>)?<textPath[^>]*>Struggle</);
 });
 
 test('renderDashboardPage includes a "Programs" wheel tab and panel', () => {
   const html = renderDashboardPage(dashboardData({}));
-  assert.match(html, /data-angle="120">Programs</);
+  assert.match(html, /data-angle="144"[^>]*>(?:<title>Programs<\/title>)?<textPath[^>]*>Programs</);
   assert.match(html, /data-tab="Programs"/);
 });
 
@@ -830,4 +825,167 @@ test('INVARIANT: every graph filter combination resolves to a rendered scene', (
   }
   // ...and nothing rendered that no combination can reach.
   assert.equal(rendered.size, 4);
+});
+
+// --- Sessions tab ----------------------------------------------------------
+
+const HOUR = 60 * 60 * 1000;
+const SESSION_START = Date.UTC(2026, 7, 30, 9, 0, 0);
+
+function span(overrides: Partial<ContextSpan> = {}): ContextSpan {
+  return { startMs: SESSION_START, endMs: SESSION_START, process: 'Code', title: 'page.ts', keyPresses: 10, repeats: 0, ...overrides };
+}
+
+function sessionFile(overrides: Partial<ReadableSessionFile> = {}): ReadableSessionFile {
+  const spans = overrides.spans ?? [span()];
+  return {
+    kind: 'ok',
+    fileName: '2026-08-30T090000000.klog',
+    fileBytes: 2048,
+    formatVersion: 2,
+    startEpochMs: SESSION_START,
+    endEpochMs: SESSION_START + HOUR,
+    totalRecords: 100,
+    keyPresses: spans.reduce((sum, s) => sum + s.keyPresses, 0),
+    repeats: 0,
+    keyUps: 0,
+    contextSwitches: spans.length,
+    distinctPrograms: new Set(spans.map((s) => s.process.toLowerCase())).size,
+    foldKeys: [...new Set(spans.map((s) => s.process.toLowerCase()))],
+    spans,
+    emptySpans: spans.filter((s) => s.keyPresses === 0).length,
+    activity: new Array(ACTIVITY_BUCKETS).fill(0).map((_, i) => (i === 0 ? 5 : 0)),
+    ...overrides,
+  };
+}
+
+function sessionsPanel(sessions: SessionFile[], programIcons?: Map<string, string>): string {
+  const html = renderDashboardPage(dashboardData({ sessions, programIcons }));
+  return html.match(/data-tab="Sessions"[\s\S]*?(?=data-tab="Graph")/)?.[0] ?? '';
+}
+
+test('the Sessions tab lists one row per capture file, with its name and figures', () => {
+  const panel = sessionsPanel([sessionFile()]);
+  assert.match(panel, /2026-08-30T090000000\.klog/);
+  assert.match(panel, /class="session-file/);
+  assert.match(panel, /2 KB/);
+  assert.doesNotMatch(panel, /coming soon/);
+});
+
+test('the Sessions tab renders a row for every window, including those with no keystrokes', () => {
+  const panel = sessionsPanel([
+    sessionFile({
+      spans: [span({ keyPresses: 10 }), span({ process: 'SearchHost', title: 'Search', keyPresses: 0 }), span({ keyPresses: 4 })],
+    }),
+  ]);
+  // Nothing is dropped server-side — the toggle only hides rows with CSS, so
+  // unchecking it can reveal them without a round trip.
+  assert.equal((panel.match(/class="session-span"/g) ?? []).length, 3);
+  assert.match(panel, /data-keys="0"/);
+  assert.match(panel, /session-spans hide-empty/);
+  assert.match(panel, /Hide windows with no keystrokes/);
+});
+
+test('the Sessions tab shows window titles captured in the .klog', () => {
+  const panel = sessionsPanel([sessionFile({ spans: [span({ title: 'quarterly-review.docx' })] })]);
+  assert.match(panel, /quarterly-review\.docx/);
+});
+
+test('the Sessions tab escapes window titles rather than letting them inject markup', () => {
+  const panel = sessionsPanel([sessionFile({ spans: [span({ title: '<img src=x onerror=alert(1)>' })] })]);
+  assert.doesNotMatch(panel, /<img src=x/);
+  assert.match(panel, /&lt;img src=x/);
+});
+
+test('the Sessions tab marks an idle stretch between two windows', () => {
+  const panel = sessionsPanel([
+    sessionFile({
+      spans: [
+        span({ startMs: SESSION_START, endMs: SESSION_START }),
+        span({ startMs: SESSION_START + 3 * HOUR, endMs: SESSION_START + 3 * HOUR }),
+      ],
+    }),
+  ]);
+  assert.match(panel, /class="session-idle">idle 3h 0m/);
+});
+
+test('the Sessions tab sends each program icon once, not once per window row', () => {
+  const icon = 'data:image/png;base64,AAAABBBBCCCC';
+  const panel = sessionsPanel(
+    [sessionFile({ spans: [span(), span(), span(), span()] })],
+    new Map([['code', icon]]),
+  );
+  // Four rows, one data URI: repeating it per row is what took the panel to
+  // 3.8MB against a real capture.
+  assert.equal((panel.match(/class="session-span"/g) ?? []).length, 4);
+  assert.equal((panel.match(new RegExp(icon, 'g')) ?? []).length, 1);
+  assert.match(panel, /\.span-icon-0\{background-image/);
+});
+
+test('the Sessions tab falls back to a tinted initial for a program with no icon', () => {
+  const panel = sessionsPanel([sessionFile({ spans: [span({ process: 'javaw' })] })]);
+  assert.match(panel, /program-icon-fallback/);
+  assert.match(panel, />j<\/span>/);
+});
+
+test('the Sessions tab renders an unreadable file as a row explaining why', () => {
+  const panel = sessionsPanel([
+    { kind: 'unreadable', fileName: 'broken.klog', fileBytes: 12, reason: 'Invalid session file: bad magic bytes' },
+  ]);
+  assert.match(panel, /broken\.klog/);
+  assert.match(panel, /bad magic bytes/);
+  assert.match(panel, /session-file-unreadable/);
+});
+
+test('the Sessions tab describes a file that captured nothing instead of drawing an empty chart', () => {
+  const panel = sessionsPanel([sessionFile({ spans: [], activity: new Array(ACTIVITY_BUCKETS).fill(0), keyPresses: 0 })]);
+  assert.match(panel, /no keystrokes captured/);
+  assert.match(panel, /nothing but a header/);
+  assert.doesNotMatch(panel, /<rect/);
+});
+
+test('the Sessions tab drops the oldest files’ window logs once the span budget runs out', () => {
+  // Files arrive newest first; the budget is spent in that order.
+  // Titled by position so the assertions below can tell which end was kept.
+  const big = sessionFile({
+    fileName: 'newest.klog',
+    spans: new Array(SPAN_BUDGET + 10).fill(null).map((_, i) => span({ title: 'window-' + i })),
+  });
+  const old = sessionFile({ fileName: 'oldest.klog', spans: [span(), span()] });
+  const panel = sessionsPanel([big, old]);
+
+  // Both files still get their header row, activity strip and figures.
+  assert.match(panel, /newest\.klog/);
+  assert.match(panel, /oldest\.klog/);
+  // The newest file is truncated at the budget, and says so.
+  assert.equal((panel.match(/class="session-span"/g) ?? []).length, SPAN_BUDGET);
+  assert.match(panel, /10 earlier windows not shown/);
+  // Spans run oldest-first inside a file, so it is the *start* of the file
+  // that is dropped and the most recent activity that survives.
+  assert.doesNotMatch(panel, /window-0</);
+  assert.doesNotMatch(panel, /window-9</);
+  assert.match(panel, /window-10</);
+  assert.match(panel, new RegExp('window-' + (SPAN_BUDGET + 9) + '<'));
+  // The older file's log is omitted entirely rather than half-rendered.
+  assert.match(panel, /log is omitted here to keep the page small/);
+});
+
+test('the Sessions tab invites a first capture when there are no files at all', () => {
+  const panel = sessionsPanel([]);
+  assert.match(panel, /No capture files yet/);
+});
+
+test('the Sessions tab marks a capture whose end time falls on a later day', () => {
+  const panel = sessionsPanel([
+    sessionFile({ startEpochMs: SESSION_START, endEpochMs: SESSION_START + 22 * HOUR }),
+  ]);
+  // Without this a 22-hour file reads "22:51 -> 13:12", as though it ended
+  // before it began.
+  assert.match(panel, /\+1d/);
+});
+
+test('the Sessions tab keeps the file name in the header, not below the expanded log', () => {
+  const panel = sessionsPanel([sessionFile({ spans: [span(), span()] })]);
+  const head = panel.match(/<summary class="session-head">[\s\S]*?<\/summary>/)?.[0] ?? '';
+  assert.match(head, /2026-08-30T090000000\.klog/);
 });

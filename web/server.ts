@@ -8,6 +8,7 @@ import { programPathsFile } from '../src/programPaths';
 import { keycodeName } from '../viewer/keycodeNames';
 import { renderDashboardPage } from './page';
 import { resolveProgramIcons } from '../viewer/programIcon';
+import { readSessionTimelines } from '../viewer/sessionTimeline';
 import { programFoldKey } from '../viewer/programName';
 import type { WordCount } from '../viewer/wordStats';
 
@@ -67,7 +68,15 @@ export function buildDashboardHtml(sessionsDir: string): string {
 
 function renderDashboard(sessionsDir: string): string {
   const summary = buildCachedAggregateSummary(sessionsDir, { topLimit: 50, wordGraph: { maxNodes: 200 } });
+  // Read straight from the .klog files rather than through the aggregate
+  // cache: the Sessions tab shows the raw record stream, including the window
+  // switches that captured no keystrokes and the titles the cache
+  // deliberately drops. Decoding every file costs ~28ms against the ~360ms of
+  // graph layout below, and the memo above means it only reruns when capture
+  // data actually changes.
+  const sessions = readSessionTimelines(sessionsDir);
   return renderDashboardPage({
+    sessions,
     topWords: summary.topWords,
     topWordsNoStopWords: summary.topWordsNoStopWords,
     topWordsNoSingleLetters: summary.topWordsNoSingleLetters,
@@ -82,8 +91,13 @@ function renderDashboard(sessionsDir: string): string {
     wordGraphNoStopWordsNoSingleLetters: summary.wordGraphNoStopWordsNoSingleLetters,
     byProgram: summary.byProgram,
     // Only programs actually on the page, so an app the user no longer
-    // types in never costs an extraction.
-    programIcons: resolveProgramIcons(sessionsDir, summary.byProgram.map((p) => programFoldKey(p.process))),
+    // types in never costs an extraction. The Sessions tab widens this beyond
+    // byProgram: a program can appear in a capture file's window log having
+    // never been typed in, and it still needs its icon.
+    programIcons: resolveProgramIcons(sessionsDir, [
+      ...summary.byProgram.map((p) => programFoldKey(p.process)),
+      ...sessions.flatMap((file) => (file.kind === 'ok' ? file.foldKeys : [])),
+    ]),
     totals: {
       words: { total: summary.totalWords, distinct: summary.distinctWords },
       wordsNoStopWords: { total: summary.totalWordsNoStopWords, distinct: summary.distinctWordsNoStopWords },

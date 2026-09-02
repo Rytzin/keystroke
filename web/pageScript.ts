@@ -74,7 +74,9 @@ export function wheelScript(tabNames: readonly string[]): string {
       wheel.addEventListener('click', function (event) {
         var rect = wheel.getBoundingClientRect();
         var center = rect.left + rect.width / 2;
-        spin(event.clientX >= center ? 1 : -1);
+        // Clicking a side grabs the wheel there and pulls it down, so the
+        // right side spins the wheel counter-clockwise, not clockwise.
+        spin(event.clientX >= center ? -1 : 1);
       });
       wheel.addEventListener('keydown', function (event) {
         if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowRight') {
@@ -868,4 +870,25 @@ export const PROGRAM_LIST_SCRIPT = `
           });
         });
       }
+    })();`;
+
+// The Sessions tab's only script: the hide-empty-windows toggle on each
+// expanded capture file. Expansion itself is native <details>, so there is
+// nothing here to open or close.
+export const SESSION_LIST_SCRIPT = `
+    (function () {
+      var checkboxes = Array.prototype.slice.call(document.querySelectorAll('.hide-empty-spans-checkbox'));
+      checkboxes.forEach(function (checkbox) {
+        var details = checkbox.closest('.session-details');
+        if (!details) return;
+        var spans = details.querySelector('.session-spans');
+        if (!spans) return;
+
+        function render() {
+          spans.classList.toggle('hide-empty', checkbox.checked);
+        }
+
+        checkbox.addEventListener('change', render);
+        render();
+      });
     })();`;

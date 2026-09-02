@@ -900,7 +900,9 @@ test('INVARIANT: every wheel spoke has a matching tab panel, in the same order',
   writeRealisticSessions(dir);
   const html = buildDashboardHtml(dir);
 
-  const spokes = [...html.matchAll(/<div class="spoke-label" data-angle="[^"]*">([^<]*)<\/div>/g)].map((m) => m[1]);
+  const spokes = [...html.matchAll(/<textPath href="#spoke-arc-\d+" startOffset="50%">([^<]*)<\/textPath>/g)].map(
+    (m) => m[1],
+  );
   const panels = [...html.matchAll(/<div class="tab-panel" data-tab="([^"]*)"/g)].map((m) => m[1]);
 
   assert.ok(spokes.length > 0, 'no wheel spokes rendered');
