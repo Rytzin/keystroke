@@ -13,6 +13,9 @@ export interface StruggleWord {
 // eligible to be ranked.
 const MIN_OCCURRENCES = 2;
 
+// How many words a struggle chart shows.
+export const DEFAULT_STRUGGLE_LIMIT = 10;
+
 function median(values: number[]): number {
   if (values.length === 0) {
     return 0;
@@ -22,7 +25,17 @@ function median(values: number[]): number {
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
 }
 
-export function computeStruggleWords(instances: WordInstance[], limit = 10): StruggleWord[] {
+// Every eligible word, scored and sorted worst-first — no cut. Split out from
+// computeStruggleWords so the dashboard can derive several filtered views (e.g.
+// with single-letter words hidden) from a single pass: the expensive part is
+// the grouping and the per-word median below, and doing it once means every
+// view is a filter() over this array rather than a second full traversal.
+//
+// It also fixes the scale. Scores are normalised against the worst word in
+// *this* list, so ranking over all words and filtering afterwards keeps a word
+// reading the same number in every view — whereas re-ranking each filtered
+// subset would silently rescale everything the moment a toggle changed.
+export function rankStruggleWords(instances: WordInstance[]): StruggleWord[] {
   const byWord = new Map<string, WordInstance[]>();
   for (const instance of instances) {
     const list = byWord.get(instance.word) ?? [];
@@ -50,6 +63,12 @@ export function computeStruggleWords(instances: WordInstance[], limit = 10): Str
       const normBackspaces = maxBackspaces > 0 ? candidate.avgBackspaces / maxBackspaces : 0;
       return { ...candidate, score: Math.round(((normDelta + normBackspaces) / 2) * 100) };
     })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit);
+    .sort((a, b) => b.score - a.score);
+}
+
+export function computeStruggleWords(
+  instances: WordInstance[],
+  limit = DEFAULT_STRUGGLE_LIMIT,
+): StruggleWord[] {
+  return rankStruggleWords(instances).slice(0, limit);
 }

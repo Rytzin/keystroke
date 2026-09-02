@@ -951,7 +951,15 @@ test('INVARIANT: each Top-N scene is a strict prefix of the next larger one', ()
     return [...sceneHtml.matchAll(/data-word="([^"]*)"/g)].map((m) => m[1]);
   };
 
-  for (const dataset of ['words', 'words-no-stopwords', 'characters', 'characters-no-space']) {
+  const datasets = [
+    'words',
+    'words-no-stopwords',
+    'words-no-singles',
+    'words-no-stopwords-no-singles',
+    'characters',
+    'characters-no-space',
+  ];
+  for (const dataset of datasets) {
     const ten = wordsIn(`${dataset}-10`);
     const twentyFive = wordsIn(`${dataset}-25`);
     const fifty = wordsIn(`${dataset}-50`);

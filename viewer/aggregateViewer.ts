@@ -3,9 +3,10 @@ import { join } from 'node:path';
 import { readSessionFile } from './sessionReader';
 import { keycodeName, SPACE_KEYCODE } from './keycodeNames';
 import { extractWordInstances, countWords, topWords, type WordCount, type WordInstance } from './wordStats';
-import { computeStruggleWords, type StruggleWord } from './struggleWords';
+import { rankStruggleWords, DEFAULT_STRUGGLE_LIMIT, type StruggleWord } from './struggleWords';
 import { countAdjacentWordPairs, buildWordGraph, type WordGraph, type WordGraphOptions } from './wordGraph';
 import { STOP_WORDS } from './stopWords';
+import { isSingleLetterWord, SINGLE_LETTER_WORDS, STOP_OR_SINGLE_LETTER_WORDS } from './wordFilters';
 import { topNEntries } from './topN';
 import { programDisplayName, programFoldKey } from './programName';
 
@@ -39,18 +40,30 @@ export interface AggregateSummary {
   // is needed for fields derived this way.
   totalWords: number;
   totalWordsNoStopWords: number;
+  totalWordsNoSingleLetters: number;
+  totalWordsNoStopWordsNoSingleLetters: number;
   totalKeyPressesNoSpace: number;
   distinctWords: number;
   distinctWordsNoStopWords: number;
+  distinctWordsNoSingleLetters: number;
+  distinctWordsNoStopWordsNoSingleLetters: number;
   distinctKeys: number;
   distinctKeysNoSpace: number;
   topKeycodes: Array<{ keycode: number; count: number }>;
   topKeycodesNoSpace: Array<{ keycode: number; count: number }>;
+  // The two word filters — stop words and single-letter words — are
+  // independent toggles on the dashboard, so every combination of them needs
+  // its own projection here.
   topWords: WordCount[];
   topWordsNoStopWords: WordCount[];
+  topWordsNoSingleLetters: WordCount[];
+  topWordsNoStopWordsNoSingleLetters: WordCount[];
   struggleWords: StruggleWord[];
+  struggleWordsNoSingleLetters: StruggleWord[];
   wordGraph: WordGraph;
   wordGraphNoStopWords: WordGraph;
+  wordGraphNoSingleLetters: WordGraph;
+  wordGraphNoStopWordsNoSingleLetters: WordGraph;
   byProgram: ProgramBreakdown[];
 }
 
@@ -262,6 +275,13 @@ export function mergeContributions(
     programLastUsedMs,
   } = merged;
   const wordInstances: WordInstance[] = [];
+  // Deliberately plain locals rather than FileContribution fields: adjacency
+  // for the single-letter-filtered sequences is derived below from each
+  // contribution's already-cached wordInstances, so no new field has to be
+  // serialized and CACHE_VERSION does not move. See the note on
+  // buildCachedAggregateSummary in aggregateCache.ts.
+  const edgeCountsNoSingleLetters = new Map<string, number>();
+  const edgeCountsNoStopWordsNoSingleLetters = new Map<string, number>();
 
   for (const contribution of contributions) {
     if (earliestStartMs === null || contribution.startEpochMs < earliestStartMs) {
@@ -276,6 +296,19 @@ export function mergeContributions(
     // Every Map metric folds in one call, each using its registered strategy
     // (sum for counts, latest-wins for the last-used timestamp).
     mergeMaps(merged, contribution);
+    // Counted per contribution, for the same reason edgeCounts is built
+    // per file in computeFileContribution: adjacency across a session
+    // boundary isn't real. Single-letter words are dropped from the sequence
+    // *before* adjacency, matching how stop words are handled there — the
+    // filtered-out word's neighbours link directly to each other.
+    const noSingleLetters = contribution.wordInstances.filter((instance) => !isSingleLetterWord(instance.word));
+    for (const [key, weight] of countAdjacentWordPairs(noSingleLetters)) {
+      bump(edgeCountsNoSingleLetters, key, weight);
+    }
+    const contentNoSingleLetters = noSingleLetters.filter((instance) => !STOP_WORDS.has(instance.word));
+    for (const [key, weight] of countAdjacentWordPairs(contentNoSingleLetters)) {
+      bump(edgeCountsNoStopWordsNoSingleLetters, key, weight);
+    }
     // Appended one at a time, not via push(...spread): spreading passes every
     // element as a function argument, which throws RangeError once the array
     // passes V8's argument limit (~125k). Both this and the per-program list
@@ -292,14 +325,40 @@ export function mergeContributions(
   let totalWords = 0;
   let totalWordsNoStopWords = 0;
   let distinctWordsNoStopWords = 0;
+  let totalWordsNoSingleLetters = 0;
+  let distinctWordsNoSingleLetters = 0;
+  let totalWordsNoStopWordsNoSingleLetters = 0;
+  let distinctWordsNoStopWordsNoSingleLetters = 0;
+  // The node counts for the two single-letter-filtered graphs. Unlike the edge
+  // maps above these need no ordered sequence — how often a word was typed
+  // doesn't depend on what came next — so they're just wordCounts, filtered.
+  const wordCountsNoSingleLetters = new Map<string, number>();
+  const wordCountsNoStopWordsNoSingleLetters = new Map<string, number>();
   for (const [word, count] of wordCounts) {
     totalWords += count;
-    if (!STOP_WORDS.has(word)) {
+    const isStopWord = STOP_WORDS.has(word);
+    const isSingleLetter = isSingleLetterWord(word);
+    if (!isStopWord) {
       totalWordsNoStopWords += count;
       distinctWordsNoStopWords += 1;
     }
+    if (!isSingleLetter) {
+      totalWordsNoSingleLetters += count;
+      distinctWordsNoSingleLetters += 1;
+      wordCountsNoSingleLetters.set(word, count);
+      if (!isStopWord) {
+        totalWordsNoStopWordsNoSingleLetters += count;
+        distinctWordsNoStopWordsNoSingleLetters += 1;
+        wordCountsNoStopWordsNoSingleLetters.set(word, count);
+      }
+    }
   }
   const spaceCount = keycodeCounts.get(SPACE_KEYCODE) ?? 0;
+
+  // Ranked once over every eligible word, then sliced per view: the grouping
+  // and per-word median cost is paid a single time, and scores stay on one
+  // absolute scale across both views.
+  const struggleRanking = rankStruggleWords(wordInstances);
 
   const wordsByProgram = new Map<string, string[]>();
   for (const instance of wordInstances) {
@@ -362,18 +421,37 @@ export function mergeContributions(
     totalRepeats,
     totalWords,
     totalWordsNoStopWords,
+    totalWordsNoSingleLetters,
+    totalWordsNoStopWordsNoSingleLetters,
     totalKeyPressesNoSpace: totalKeyPresses - spaceCount,
     distinctWords: wordCounts.size,
     distinctWordsNoStopWords,
+    distinctWordsNoSingleLetters,
+    distinctWordsNoStopWordsNoSingleLetters,
     distinctKeys: keycodeCounts.size,
     distinctKeysNoSpace: keycodeCounts.size - (keycodeCounts.has(SPACE_KEYCODE) ? 1 : 0),
     topKeycodes: topNKeycodes(keycodeCounts, topLimit),
     topKeycodesNoSpace: topNKeycodes(keycodeCounts, topLimit, new Set([SPACE_KEYCODE])),
     topWords: topWords(wordCounts, topLimit),
     topWordsNoStopWords: topWords(wordCounts, topLimit, STOP_WORDS),
-    struggleWords: computeStruggleWords(wordInstances),
+    topWordsNoSingleLetters: topWords(wordCounts, topLimit, SINGLE_LETTER_WORDS),
+    topWordsNoStopWordsNoSingleLetters: topWords(wordCounts, topLimit, STOP_OR_SINGLE_LETTER_WORDS),
+    struggleWords: struggleRanking.slice(0, DEFAULT_STRUGGLE_LIMIT),
+    struggleWordsNoSingleLetters: struggleRanking
+      .filter((entry) => !isSingleLetterWord(entry.word))
+      .slice(0, DEFAULT_STRUGGLE_LIMIT),
     wordGraph: buildWordGraph(wordCounts, edgeCounts, options.wordGraph),
     wordGraphNoStopWords: buildWordGraph(wordCountsNoStopWords, edgeCountsNoStopWords, options.wordGraph),
+    wordGraphNoSingleLetters: buildWordGraph(
+      wordCountsNoSingleLetters,
+      edgeCountsNoSingleLetters,
+      options.wordGraph,
+    ),
+    wordGraphNoStopWordsNoSingleLetters: buildWordGraph(
+      wordCountsNoStopWordsNoSingleLetters,
+      edgeCountsNoStopWordsNoSingleLetters,
+      options.wordGraph,
+    ),
     byProgram,
   };
 }

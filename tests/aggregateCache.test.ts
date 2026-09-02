@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from '../src/binaryFormat';
-import { buildAggregateSummary } from '../viewer/aggregateViewer';
+import { buildAggregateSummary, MAP_METRICS } from '../viewer/aggregateViewer';
 import {
   buildCachedAggregateSummary,
   defaultCachePath,
@@ -358,4 +358,23 @@ test('buildCachedAggregateSummary preserves a program\'s last-used timestamp acr
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The single-letter word filter deliberately derives its adjacency at merge
+// time from each contribution's already-cached wordInstances, rather than
+// adding pre-filtered edge maps to FileContribution. That choice is what keeps
+// the on-disk cache the same size and spares every user a full recompute — and
+// it is invisible in the diff, so it is pinned here. If you add a Map to
+// FileContribution, this test failing is the reminder to bump CACHE_VERSION.
+test('the cached contribution shape has not changed, so CACHE_VERSION need not move', () => {
+  assert.equal(CACHE_VERSION, 4);
+  assert.deepEqual(Object.keys(MAP_METRICS), [
+    'keycodeCounts',
+    'wordCounts',
+    'edgeCounts',
+    'wordCountsNoStopWords',
+    'edgeCountsNoStopWords',
+    'programKeyPresses',
+    'programLastUsedMs',
+  ]);
 });

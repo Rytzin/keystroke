@@ -41,8 +41,9 @@ function renderInputsKey(sessionsDir: string): string {
   return parts.join('|');
 }
 
-// Rendering is expensive and entirely synchronous: two force-directed graph
-// layouts (O(n^2 * 400 iterations) each, ~90ms apiece at maxNodes 200), a full
+// Rendering is expensive and entirely synchronous: four force-directed graph
+// layouts (O(n^2 * 400 iterations) each, ~90ms apiece at maxNodes 200) — one
+// per combination of the graph's two word filters — a full
 // cache reparse, and the whole merge. The server is long-lived and most
 // requests — reloads, a second tab, a hard refresh — arrive with byte-identical
 // inputs, so the result is memoized on the stat signature of those inputs.
@@ -69,11 +70,16 @@ function renderDashboard(sessionsDir: string): string {
   return renderDashboardPage({
     topWords: summary.topWords,
     topWordsNoStopWords: summary.topWordsNoStopWords,
+    topWordsNoSingleLetters: summary.topWordsNoSingleLetters,
+    topWordsNoStopWordsNoSingleLetters: summary.topWordsNoStopWordsNoSingleLetters,
     topCharacters: asWordCounts(summary.topKeycodes),
     topCharactersNoSpace: asWordCounts(summary.topKeycodesNoSpace),
     struggleWords: summary.struggleWords,
+    struggleWordsNoSingleLetters: summary.struggleWordsNoSingleLetters,
     wordGraph: summary.wordGraph,
     wordGraphNoStopWords: summary.wordGraphNoStopWords,
+    wordGraphNoSingleLetters: summary.wordGraphNoSingleLetters,
+    wordGraphNoStopWordsNoSingleLetters: summary.wordGraphNoStopWordsNoSingleLetters,
     byProgram: summary.byProgram,
     // Only programs actually on the page, so an app the user no longer
     // types in never costs an extraction.
@@ -81,6 +87,14 @@ function renderDashboard(sessionsDir: string): string {
     totals: {
       words: { total: summary.totalWords, distinct: summary.distinctWords },
       wordsNoStopWords: { total: summary.totalWordsNoStopWords, distinct: summary.distinctWordsNoStopWords },
+      wordsNoSingleLetters: {
+        total: summary.totalWordsNoSingleLetters,
+        distinct: summary.distinctWordsNoSingleLetters,
+      },
+      wordsNoStopWordsNoSingleLetters: {
+        total: summary.totalWordsNoStopWordsNoSingleLetters,
+        distinct: summary.distinctWordsNoStopWordsNoSingleLetters,
+      },
       characters: { total: summary.totalKeyPresses, distinct: summary.distinctKeys },
       charactersNoSpace: { total: summary.totalKeyPressesNoSpace, distinct: summary.distinctKeysNoSpace },
     },

@@ -4,7 +4,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from '../src/binaryFormat';
-import { listSessionFiles, buildAggregateSummary, formatAggregateSummary } from '../viewer/aggregateViewer';
+import {
+  listSessionFiles,
+  buildAggregateSummary,
+  formatAggregateSummary,
+  type AggregateSummary,
+} from '../viewer/aggregateViewer';
 import { STOP_WORDS } from '../viewer/stopWords';
 
 function writeSessionFile(dir: string, name: string, startEpochMs: number, events: KeyEventRecord[]): string {
@@ -12,6 +17,45 @@ function writeSessionFile(dir: string, name: string, startEpochMs: number, event
   const buffers = [encodeHeader(startEpochMs), ...events.map(encodeEvent)];
   writeFileSync(filePath, Buffer.concat(buffers));
   return filePath;
+}
+
+// Absorbs every AggregateSummary field a formatAggregateSummary test doesn't
+// care about, so adding one to the summary doesn't break these fixtures —
+// same idea as dashboardData() in page.test.ts.
+function summaryFixture(overrides: Partial<AggregateSummary>): AggregateSummary {
+  return {
+    sessionCount: 0,
+    earliestStartMs: null,
+    latestStartMs: null,
+    totalEvents: 0,
+    totalKeyPresses: 0,
+    totalRepeats: 0,
+    totalWords: 0,
+    totalWordsNoStopWords: 0,
+    totalWordsNoSingleLetters: 0,
+    totalWordsNoStopWordsNoSingleLetters: 0,
+    totalKeyPressesNoSpace: 0,
+    distinctWords: 0,
+    distinctWordsNoStopWords: 0,
+    distinctWordsNoSingleLetters: 0,
+    distinctWordsNoStopWordsNoSingleLetters: 0,
+    distinctKeys: 0,
+    distinctKeysNoSpace: 0,
+    topKeycodes: [],
+    topKeycodesNoSpace: [],
+    topWords: [],
+    topWordsNoStopWords: [],
+    topWordsNoSingleLetters: [],
+    topWordsNoStopWordsNoSingleLetters: [],
+    struggleWords: [],
+    struggleWordsNoSingleLetters: [],
+    wordGraph: { nodes: [], edges: [] },
+    wordGraphNoStopWords: { nodes: [], edges: [] },
+    wordGraphNoSingleLetters: { nodes: [], edges: [] },
+    wordGraphNoStopWordsNoSingleLetters: { nodes: [], edges: [] },
+    byProgram: [],
+    ...overrides,
+  };
 }
 
 test('listSessionFiles returns only .klog files sorted by name, and empty for a missing directory', () => {
@@ -636,7 +680,7 @@ test('buildAggregateSummary buckets key presses under "Unknown" for files with n
 });
 
 test('formatAggregateSummary renders a readable summary with date range, top keys, and top words', () => {
-  const summary = {
+  const summary = summaryFixture({
     sessionCount: 2,
     earliestStartMs: 1755700000000,
     latestStartMs: 1755800000000,
@@ -654,11 +698,7 @@ test('formatAggregateSummary renders a readable summary with date range, top key
     topKeycodesNoSpace: [{ keycode: 0x001e, count: 2 }],
     topWords: [{ word: 'hi', count: 3 }],
     topWordsNoStopWords: [{ word: 'hi', count: 3 }],
-    struggleWords: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-    byProgram: [],
-  };
+  });
   const text = formatAggregateSummary(summary);
   assert.match(text, /Sessions: 2/);
   assert.match(text, /Date range:/);
@@ -670,30 +710,135 @@ test('formatAggregateSummary renders a readable summary with date range, top key
 });
 
 test('formatAggregateSummary omits date range and word section when there are no sessions', () => {
-  const summary = {
-    sessionCount: 0,
-    earliestStartMs: null,
-    latestStartMs: null,
-    totalEvents: 0,
-    totalKeyPresses: 0,
-    totalRepeats: 0,
-    totalWords: 0,
-    totalWordsNoStopWords: 0,
-    totalKeyPressesNoSpace: 0,
-    distinctWords: 0,
-    distinctWordsNoStopWords: 0,
-    distinctKeys: 0,
-    distinctKeysNoSpace: 0,
-    topKeycodes: [],
-    topKeycodesNoSpace: [],
-    topWords: [],
-    topWordsNoStopWords: [],
-    struggleWords: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-    byProgram: [],
-  };
+  const summary = summaryFixture({});
   const text = formatAggregateSummary(summary);
   assert.doesNotMatch(text, /Date range:/);
   assert.doesNotMatch(text, /Most used words:/);
+});
+
+test('buildAggregateSummary drops single-letter words from the word, graph and total projections', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs: 10,
+    });
+    const SPACE = 0x0039;
+    const D = 0x20;
+    const F = 0x21;
+    const O = 0x18;
+    const X = 0x2d;
+    const G = 0x22;
+    const word = (...keycodes: number[]) => [...keycodes.map(down), down(SPACE)];
+
+    // d d d fox d dog fox d dog — "d" is both the most frequent "word" and the
+    // thing sitting between every pair of real ones, exactly like the WASD
+    // keys in a real capture.
+    const file = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+      ...word(D),
+      ...word(D),
+      ...word(D),
+      ...word(F, O, X),
+      ...word(D),
+      ...word(D, O, G),
+      ...word(F, O, X),
+      ...word(D),
+      ...word(D, O, G),
+    ]);
+
+    const summary = buildAggregateSummary([file]);
+
+    assert.equal(summary.topWords[0].word, 'd');
+    assert.deepEqual(
+      summary.topWordsNoSingleLetters.map((w) => w.word),
+      ['fox', 'dog'],
+    );
+
+    assert.equal(summary.totalWords, 9);
+    assert.equal(summary.distinctWords, 3);
+    assert.equal(summary.totalWordsNoSingleLetters, 4);
+    assert.equal(summary.distinctWordsNoSingleLetters, 2);
+
+    // Unfiltered, "d" is the hub: fox and dog only reach each other through it.
+    assert.ok(
+      summary.wordGraph.edges.some((e) => e.a === 'd' || e.b === 'd'),
+      'the unfiltered graph should link the single letter to its neighbours',
+    );
+    assert.equal(
+      summary.wordGraph.edges.some((e) => (e.a === 'dog' && e.b === 'fox') || (e.a === 'fox' && e.b === 'dog')),
+      false,
+      'fox and dog are never adjacent in the raw sequence',
+    );
+
+    // Filtered, the single letter is removed from the sequence *before*
+    // adjacency is counted, so its neighbours link directly — same treatment
+    // stop words already get. This is the behaviour, not an accident of
+    // hiding nodes after the fact.
+    assert.equal(
+      summary.wordGraphNoSingleLetters.nodes.some((n) => n.word.length === 1),
+      false,
+    );
+    assert.deepEqual(summary.wordGraphNoSingleLetters.edges, [{ a: 'dog', b: 'fox', weight: 3 }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('struggleWordsNoSingleLetters drops single-letter words without rescoring the rest', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-test-'));
+  try {
+    const down = (keycode: number, deltaMs: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs,
+    });
+    const SPACE = 0x0039;
+    const BACKSPACE = 0x000e;
+    const D = 0x20;
+    const G = 0x22;
+    const H = 0x23;
+    const I = 0x17;
+
+    // "d" only earns a struggle score because it was corrected: typed as "dg",
+    // backspaced to "d", after a long pause. "hi" is typed cleanly and fast.
+    const struggledD = [down(D, 10), down(G, 400), down(BACKSPACE, 10), down(SPACE, 10)];
+    const easyHi = [down(H, 10), down(I, 50), down(SPACE, 10)];
+    const file = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+      ...struggledD,
+      ...easyHi,
+      ...struggledD,
+      ...easyHi,
+    ]);
+
+    const summary = buildAggregateSummary([file]);
+
+    assert.deepEqual(
+      summary.struggleWords.map((w) => w.word),
+      ['d', 'hi'],
+    );
+    assert.equal(summary.struggleWords[0].score, 100);
+    const hiScore = summary.struggleWords[1].score;
+
+    assert.deepEqual(
+      summary.struggleWordsNoSingleLetters.map((w) => w.word),
+      ['hi'],
+    );
+    // Absolute scale: "hi" keeps the number it had when "d" was still in the
+    // list, rather than being renormalized to 100 as the new worst word.
+    assert.equal(summary.struggleWordsNoSingleLetters[0].score, hiScore);
+    assert.notEqual(hiScore, 100);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

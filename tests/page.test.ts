@@ -4,24 +4,36 @@ import { renderDashboardPage, type DashboardData, type DatasetTotals } from '../
 
 const ZERO_TOTALS: DatasetTotals = { total: 0, distinct: 0 };
 
+// Named so a test that overrides `totals` can spread this and set only the
+// dataset it cares about — the nested object isn't covered by the
+// Partial<DashboardData> spread below, so it has to be complete every time.
+const ZERO_ALL_TOTALS: DashboardData['totals'] = {
+  words: ZERO_TOTALS,
+  wordsNoStopWords: ZERO_TOTALS,
+  wordsNoSingleLetters: ZERO_TOTALS,
+  wordsNoStopWordsNoSingleLetters: ZERO_TOTALS,
+  characters: ZERO_TOTALS,
+  charactersNoSpace: ZERO_TOTALS,
+};
+
 // Absorbs the `totals` field (and any future DashboardData additions) so
 // individual tests only specify what they actually care about.
 function dashboardData(overrides: Partial<DashboardData>): DashboardData {
   return {
     topWords: [],
     topWordsNoStopWords: [],
+    topWordsNoSingleLetters: [],
+    topWordsNoStopWordsNoSingleLetters: [],
     topCharacters: [],
     topCharactersNoSpace: [],
     struggleWords: [],
+    struggleWordsNoSingleLetters: [],
     wordGraph: { nodes: [], edges: [] },
     wordGraphNoStopWords: { nodes: [], edges: [] },
+    wordGraphNoSingleLetters: { nodes: [], edges: [] },
+    wordGraphNoStopWordsNoSingleLetters: { nodes: [], edges: [] },
     byProgram: [],
-    totals: {
-      words: ZERO_TOTALS,
-      wordsNoStopWords: ZERO_TOTALS,
-      characters: ZERO_TOTALS,
-      charactersNoSpace: ZERO_TOTALS,
-    },
+    totals: ZERO_ALL_TOTALS,
     ...overrides,
   };
 }
@@ -561,10 +573,9 @@ test('renderDashboardPage annotates each chart scene with its dataset totals and
       ],
       topCharacters: [{ word: 'E', count: 50 }],
       totals: {
+        ...ZERO_ALL_TOTALS,
         words: { total: 1200, distinct: 2 },
-        wordsNoStopWords: ZERO_TOTALS,
         characters: { total: 50, distinct: 1 },
-        charactersNoSpace: ZERO_TOTALS,
       },
     }),
   );
@@ -705,4 +716,118 @@ test('hovering the list dims the icons of non-hovered rows, matching how their n
     styles,
     /\.program-list\.is-hovering \.program-row:not\(\.is-active\) \.program-icon\s*\{[^}]*opacity/,
   );
+});
+
+test('renderDashboardPage renders a scene for every combination of the two word filters', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      topWords: [{ word: 'd', count: 9 }],
+      topWordsNoStopWords: [{ word: 'fox', count: 4 }],
+      topWordsNoSingleLetters: [{ word: 'fox', count: 4 }],
+      topWordsNoStopWordsNoSingleLetters: [{ word: 'fox', count: 4 }],
+    }),
+  );
+
+  for (const dataset of ['words', 'words-no-stopwords', 'words-no-singles', 'words-no-stopwords-no-singles']) {
+    for (const n of [10, 25, 50]) {
+      assert.notEqual(scene(html, `${dataset}-${n}`), '', `missing scene ${dataset}-${n}`);
+    }
+  }
+
+  // Only the unfiltered Top-10 scene starts visible.
+  assert.match(scene(html, 'words-10'), /style="display: block"/);
+  assert.match(scene(html, 'words-no-singles-10'), /style="display: none"/);
+
+  assert.match(html, /class="hide-singles-checkbox"/);
+  assert.match(html, /Hide single-letter words/);
+});
+
+test('renderDashboardPage renders all four graph scenes with only the unfiltered one visible', () => {
+  const graph = { nodes: [{ word: 'fox', count: 4 }], edges: [] };
+  const html = renderDashboardPage(
+    dashboardData({
+      wordGraph: graph,
+      wordGraphNoStopWords: graph,
+      wordGraphNoSingleLetters: graph,
+      wordGraphNoStopWordsNoSingleLetters: graph,
+    }),
+  );
+
+  const graphScene = (id: string) => html.match(new RegExp(`data-graph-scene="${id}"[^>]*>`))?.[0] ?? '';
+  assert.match(graphScene('graph'), /display: block/);
+  for (const id of ['graph-no-stopwords', 'graph-no-singles', 'graph-no-stopwords-no-singles']) {
+    assert.match(graphScene(id), /display: none/, `${id} should start hidden`);
+  }
+  assert.match(html, /class="hide-graph-singles-checkbox"/);
+});
+
+test('renderDashboardPage gives the Struggle panel two scenes, each with an explicit display', () => {
+  const struggled = { word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 };
+  const html = renderDashboardPage(
+    dashboardData({
+      struggleWords: [{ word: 'd', occurrences: 6, medianDeltaMs: 900, avgBackspaces: 3, score: 100 }, struggled],
+      struggleWordsNoSingleLetters: [struggled],
+    }),
+  );
+
+  // The zoom script locates the scene to operate on via
+  // `.chart-scene[style*="display: block"]`, so neither scene may omit it.
+  assert.match(scene(html, 'struggle'), /style="display: block"/);
+  assert.match(scene(html, 'struggle-no-singles'), /style="display: none"/);
+
+  assert.match(scene(html, 'struggle'), /data-word="d"/);
+  assert.doesNotMatch(scene(html, 'struggle-no-singles'), /data-word="d"/);
+  assert.match(html, /class="hide-struggle-singles-checkbox"/);
+});
+
+test('renderDashboardPage keeps the Struggle empty state when nothing can be ranked', () => {
+  const html = renderDashboardPage(dashboardData({ struggleWords: [], struggleWordsNoSingleLetters: [] }));
+  const panel = html.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  assert.match(panel, /Not enough repeated words yet/);
+  assert.doesNotMatch(panel, /hide-struggle-singles-checkbox/);
+});
+
+// INVARIANT. The chart controls pick a scene by assembling its id from the
+// checkbox states; page.ts renders scenes from a separate list. A mismatch
+// between the two isn't a crash — it's a blank chart with nothing in the
+// console, the same failure mode the TabDescriptor list was introduced to
+// prevent. These two tests tie the halves together.
+test('INVARIANT: the insights datasets the controls can select are exactly the ones rendered', () => {
+  const html = renderDashboardPage(dashboardData({}));
+
+  const scriptDatasets = [...(html.match(/var datasets = \[([\s\S]*?)\];/)?.[1] ?? '').matchAll(/'([^']+)'/g)]
+    .map((m) => m[1])
+    .sort();
+  assert.notEqual(scriptDatasets.length, 0, 'could not find the datasets list in the page script');
+
+  const renderedDatasets = [...html.matchAll(/data-scene="([^"]+)-10"/g)]
+    .map((m) => m[1])
+    .filter((id) => !id.startsWith('struggle'))
+    .sort();
+
+  assert.deepEqual(scriptDatasets, renderedDatasets);
+});
+
+test('INVARIANT: every graph filter combination resolves to a rendered scene', () => {
+  const graph = { nodes: [{ word: 'fox', count: 4 }], edges: [] };
+  const html = renderDashboardPage(
+    dashboardData({
+      wordGraph: graph,
+      wordGraphNoStopWords: graph,
+      wordGraphNoSingleLetters: graph,
+      wordGraphNoStopWordsNoSingleLetters: graph,
+    }),
+  );
+
+  const rendered = new Set([...html.matchAll(/data-graph-scene="([^"]+)"/g)].map((m) => m[1]));
+
+  // Mirrors GRAPH_FILTERS_SCRIPT's id assembly.
+  for (const hideStopWords of [false, true]) {
+    for (const hideSingles of [false, true]) {
+      const id = 'graph' + (hideStopWords ? '-no-stopwords' : '') + (hideSingles ? '-no-singles' : '');
+      assert.ok(rendered.has(id), `no scene rendered for ${id}`);
+    }
+  }
+  // ...and nothing rendered that no combination can reach.
+  assert.equal(rendered.size, 4);
 });

@@ -109,7 +109,15 @@ export function chartControlsScript(topNOptions: readonly number[]): string {
       var topNButtons = Array.prototype.slice.call(document.querySelectorAll('[data-topn-button]'));
       var hideSpaceCheckbox = document.querySelector('.hide-space-checkbox');
       var hideStopwordsCheckbox = document.querySelector('.hide-stopwords-checkbox');
-      var datasets = ['words', 'words-no-stopwords', 'characters', 'characters-no-space'];
+      var hideSinglesCheckbox = document.querySelector('.hide-singles-checkbox');
+      var datasets = [
+        'words',
+        'words-no-stopwords',
+        'words-no-singles',
+        'words-no-stopwords-no-singles',
+        'characters',
+        'characters-no-space',
+      ];
       var scenes = {};
       datasets.forEach(function (dataset) {
         ${JSON.stringify(topNOptions)}.forEach(function (n) {
@@ -118,9 +126,15 @@ export function chartControlsScript(topNOptions: readonly number[]): string {
         });
       });
 
+      // The two word filters are independent, so the dataset id is built from
+      // both, in the same order page.ts names the pre-rendered scenes.
       function activeDataset() {
         if (controls.getAttribute('data-mode') === 'words') {
-          return hideStopwordsCheckbox.checked ? 'words-no-stopwords' : 'words';
+          return (
+            'words' +
+            (hideStopwordsCheckbox.checked ? '-no-stopwords' : '') +
+            (hideSinglesCheckbox.checked ? '-no-singles' : '')
+          );
         }
         return hideSpaceCheckbox.checked ? 'characters-no-space' : 'characters';
       }
@@ -160,6 +174,7 @@ export function chartControlsScript(topNOptions: readonly number[]): string {
 
       hideSpaceCheckbox.addEventListener('change', render);
       hideStopwordsCheckbox.addEventListener('change', render);
+      hideSinglesCheckbox.addEventListener('change', render);
     })();`;
 }
 
@@ -389,16 +404,47 @@ export const GRAPH_ZOOM_SCRIPT = `
       svgs.forEach(setupGraphZoom);
     })();`;
 
-export const GRAPH_STOPWORDS_TOGGLE_SCRIPT = `
+// Two independent filters, so four pre-rendered scenes; the id is assembled
+// from the checkboxes the same way chartControlsScript builds its dataset id.
+export const GRAPH_FILTERS_SCRIPT = `
     (function () {
-      var checkbox = document.querySelector('.hide-graph-stopwords-checkbox');
-      if (!checkbox) return;
+      var stopWordsCheckbox = document.querySelector('.hide-graph-stopwords-checkbox');
+      var singlesCheckbox = document.querySelector('.hide-graph-singles-checkbox');
+      if (!stopWordsCheckbox || !singlesCheckbox) return;
       var scenes = Array.prototype.slice.call(document.querySelectorAll('[data-graph-scene]'));
 
-      checkbox.addEventListener('change', function () {
-        var active = checkbox.checked ? 'graph-no-stopwords' : 'graph';
+      function render() {
+        var active =
+          'graph' +
+          (stopWordsCheckbox.checked ? '-no-stopwords' : '') +
+          (singlesCheckbox.checked ? '-no-singles' : '');
         scenes.forEach(function (scene) {
           scene.style.display = scene.getAttribute('data-graph-scene') === active ? 'block' : 'none';
+        });
+      }
+
+      stopWordsCheckbox.addEventListener('change', render);
+      singlesCheckbox.addEventListener('change', render);
+    })();`;
+
+// Struggle has one filter and two scenes. Unlike the graph toggles it has to
+// clear the readout and reset zoom first, in that order, because the Struggle
+// panel shares the bar-readout and chart-zoom machinery with Insights — same
+// contract as chartControlsScript's render().
+export const STRUGGLE_FILTER_SCRIPT = `
+    (function () {
+      var checkbox = document.querySelector('.hide-struggle-singles-checkbox');
+      if (!checkbox) return;
+      var panel = document.querySelector('.tab-panel[data-tab="Struggle"]');
+      if (!panel) return;
+      var scenes = Array.prototype.slice.call(panel.querySelectorAll('.chart-scene'));
+
+      checkbox.addEventListener('change', function () {
+        clearBarReadouts();
+        resetChartZoom();
+        var active = checkbox.checked ? 'struggle-no-singles' : 'struggle';
+        scenes.forEach(function (scene) {
+          scene.style.display = scene.getAttribute('data-scene') === active ? 'block' : 'none';
         });
       });
     })();`;

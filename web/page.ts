@@ -10,7 +10,8 @@ import {
   chartControlsScript,
   BAR_READOUT_SCRIPT,
   GRAPH_ZOOM_SCRIPT,
-  GRAPH_STOPWORDS_TOGGLE_SCRIPT,
+  GRAPH_FILTERS_SCRIPT,
+  STRUGGLE_FILTER_SCRIPT,
   chartZoomScript,
   PROGRAM_LIST_SCRIPT,
   type ChartGeometry,
@@ -113,27 +114,40 @@ function renderInsightsPanel(data: DashboardData): string {
             `<button type="button" class="segment${n === DEFAULT_TOP_N ? ' active' : ''}" data-topn-button="${n}">Top ${n}</button>`,
         ).join('')}
       </div>
-      <label class="hide-space-toggle">
+      <label class="toggle-label hide-space-toggle">
         <input type="checkbox" class="hide-space-checkbox" />
         Hide space
       </label>
-      <label class="hide-stopwords-toggle">
+      <label class="toggle-label hide-stopwords-toggle">
         <input type="checkbox" class="hide-stopwords-checkbox" />
         Hide stop words
+      </label>
+      <label class="toggle-label hide-singles-toggle">
+        <input type="checkbox" class="hide-singles-checkbox" />
+        Hide single-letter words
       </label>
     </div>`;
 }
 
 function renderStrugglePanel(data: DashboardData): string {
+  // The filtered list is a subset of the unfiltered one, so this single guard
+  // covers both scenes: if there's nothing to rank at all, neither has bars.
   if (data.struggleWords.length === 0) {
     return `<p class="coming-soon">Not enough repeated words yet &mdash; a word needs to be typed at least twice before it can be scored.</p>`;
   }
   return `<svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
       ${renderPlotClipDefs(STRUGGLE_CLIP_ID)}
-      ${renderStruggleScene(data.struggleWords)}
+      ${renderStruggleScene('struggle', data.struggleWords, true)}
+      ${renderStruggleScene('struggle-no-singles', data.struggleWordsNoSingleLetters, false)}
     </svg>
     ${renderBarReadout('struggle')}
-    <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>`;
+    <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>
+    <div class="struggle-controls">
+      <label class="toggle-label">
+        <input type="checkbox" class="hide-struggle-singles-checkbox" />
+        Hide single-letter words
+      </label>
+    </div>`;
 }
 
 function renderProgramsPanel(data: DashboardData): string {
@@ -158,7 +172,7 @@ const TABS: TabDescriptor[] = [
   { name: 'Programs', render: renderProgramsPanel },
   { name: 'Sessions', render: () => comingSoonPanel('Sessions view') },
   { name: 'Pace', render: () => comingSoonPanel('Pace view') },
-  { name: 'Graph', render: (data) => renderGraphScene(data.wordGraph, data.wordGraphNoStopWords) },
+  { name: 'Graph', render: renderGraphScene },
 ];
 
 const WHEEL_TABS = TABS.map((tab) => tab.name);
@@ -261,6 +275,20 @@ function renderInsightsScenes(data: DashboardData): string {
       visibleByDefault: false,
     },
     {
+      id: 'words-no-singles',
+      entries: data.topWordsNoSingleLetters,
+      totals: data.totals.wordsNoSingleLetters,
+      unit: 'words',
+      visibleByDefault: false,
+    },
+    {
+      id: 'words-no-stopwords-no-singles',
+      entries: data.topWordsNoStopWordsNoSingleLetters,
+      totals: data.totals.wordsNoStopWordsNoSingleLetters,
+      unit: 'words',
+      visibleByDefault: false,
+    },
+    {
       id: 'characters',
       entries: data.topCharacters,
       totals: data.totals.characters,
@@ -301,12 +329,16 @@ function renderStruggleBars(layout: ReturnType<typeof computeChartLayout>, words
   return `<g class="bars" clip-path="url(#${STRUGGLE_CLIP_ID})">${bars}</g><g class="labels">${renderBarLabels(layout.bars)}</g>`;
 }
 
-function renderStruggleScene(words: StruggleWord[]): string {
+// The inline `display` is load-bearing, not just an initial state: the zoom
+// script finds the scene to operate on with
+// `.chart-scene[style*="display: block"]`, so a scene without one is invisible
+// to it and the panel would silently zoom the wrong chart.
+function renderStruggleScene(sceneId: string, words: StruggleWord[], visibleByDefault: boolean): string {
   const entries = words.map((w) => ({ word: w.word, count: w.score }));
   const layout = computeChartLayout(entries, { chartWidth: CHART_WIDTH, chartHeight: CHART_HEIGHT });
   const topTick = layout.yAxisTicks[layout.yAxisTicks.length - 1];
   return `
-      <g class="chart-scene" data-scene="struggle">
+      <g class="chart-scene" data-scene="${sceneId}" style="display: ${visibleByDefault ? 'block' : 'none'}">
         ${renderGridlines(layout.yAxisTicks, topTick)}
         ${renderStruggleBars(layout, words)}
       </g>`;
@@ -445,14 +477,23 @@ function renderGraphSvg(sceneId: string, graph: WordGraph, visibleByDefault: boo
     </svg>`;
 }
 
-function renderGraphScene(graph: WordGraph, graphNoStopWords: WordGraph): string {
+// One pre-laid-out scene per combination of the two filters. Each is its own
+// force simulation because removing a word doesn't just hide a circle — it
+// changes which words are adjacent, and so where every remaining node settles.
+function renderGraphScene(data: DashboardData): string {
   return `
-    ${renderGraphSvg('graph', graph, true)}
-    ${renderGraphSvg('graph-no-stopwords', graphNoStopWords, false)}
+    ${renderGraphSvg('graph', data.wordGraph, true)}
+    ${renderGraphSvg('graph-no-stopwords', data.wordGraphNoStopWords, false)}
+    ${renderGraphSvg('graph-no-singles', data.wordGraphNoSingleLetters, false)}
+    ${renderGraphSvg('graph-no-stopwords-no-singles', data.wordGraphNoStopWordsNoSingleLetters, false)}
     <div class="graph-controls">
-      <label class="hide-space-toggle">
+      <label class="toggle-label">
         <input type="checkbox" class="hide-graph-stopwords-checkbox" />
         Hide stop words
+      </label>
+      <label class="toggle-label">
+        <input type="checkbox" class="hide-graph-singles-checkbox" />
+        Hide single-letter words
       </label>
     </div>`;
 }
@@ -515,11 +556,16 @@ function renderBarReadout(kind: 'insights' | 'struggle'): string {
 export interface DashboardData {
   topWords: WordCount[];
   topWordsNoStopWords: WordCount[];
+  topWordsNoSingleLetters: WordCount[];
+  topWordsNoStopWordsNoSingleLetters: WordCount[];
   topCharacters: WordCount[];
   topCharactersNoSpace: WordCount[];
   struggleWords: StruggleWord[];
+  struggleWordsNoSingleLetters: StruggleWord[];
   wordGraph: WordGraph;
   wordGraphNoStopWords: WordGraph;
+  wordGraphNoSingleLetters: WordGraph;
+  wordGraphNoStopWordsNoSingleLetters: WordGraph;
   byProgram: ProgramBreakdown[];
   // Program name (folded, see programFoldKey) -> PNG data URI. Absent entries
   // simply render the fallback tile — icons are decoration, never required.
@@ -527,6 +573,8 @@ export interface DashboardData {
   totals: {
     words: DatasetTotals;
     wordsNoStopWords: DatasetTotals;
+    wordsNoSingleLetters: DatasetTotals;
+    wordsNoStopWordsNoSingleLetters: DatasetTotals;
     characters: DatasetTotals;
     charactersNoSpace: DatasetTotals;
   };
@@ -954,27 +1002,42 @@ export function renderDashboardPage(data: DashboardData): string {
     outline: 2px solid var(--primary);
     outline-offset: 2px;
   }
-  .hide-space-toggle {
+  .toggle-label {
     display: flex;
     align-items: center;
     gap: 6px;
     color: var(--text-muted);
     font-size: 12px;
     cursor: pointer;
+    /* The controls column is right-aligned, which would leave every toggle's
+       checkbox at a different x once there is more than one of them. Stretching
+       each label to the column's width and packing its contents left puts the
+       boxes on a common edge while the column as a whole stays right-aligned. */
+    align-self: stretch;
+    justify-content: flex-start;
   }
-  .hide-space-toggle input {
+  .toggle-label input {
     accent-color: var(--primary);
   }
+  /* Each mode only offers the filters that mean anything for it: "hide space"
+     is a keycode filter, the two word filters are word filters. These override
+     .toggle-label's display, so they must come after it. */
   .chart-controls[data-mode='words'] .hide-space-toggle {
     display: none;
   }
-  .chart-controls[data-mode='characters'] .hide-stopwords-toggle {
+  .chart-controls[data-mode='characters'] .hide-stopwords-toggle,
+  .chart-controls[data-mode='characters'] .hide-singles-toggle {
     display: none;
   }
-  .graph-controls {
+  .graph-controls,
+  .struggle-controls {
     position: fixed;
     right: 36px;
     bottom: 36px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 12px;
   }
   .zoom-status {
     position: fixed;
@@ -1012,9 +1075,10 @@ export function renderDashboardPage(data: DashboardData): string {
   <div class="wheel-hint">Click either side to switch views</div>
   <script>
     // Shared between the topN/mode controls and the bar-hover IIFE below:
-    // switching scenes (Top N, Words/Characters, hide space/stop words)
-    // must clear any highlighted bar and readout from the scene it's
-    // hiding, since display:none doesn't reliably fire mouseleave.
+    // switching scenes (Top N, Words/Characters, and the hide space / stop
+    // words / single-letter words filters on either chart panel) must clear
+    // any highlighted bar and readout from the scene it's hiding, since
+    // display:none doesn't reliably fire mouseleave.
     var clearBarReadouts = function () {};
     // Set by CHART_ZOOM_SCRIPT once it wires up each chart panel; called by
     // chartControlsScript's render() so switching scenes also resets zoom.
@@ -1028,9 +1092,11 @@ export function renderDashboardPage(data: DashboardData): string {
 
     ${GRAPH_ZOOM_SCRIPT}
 
-    ${GRAPH_STOPWORDS_TOGGLE_SCRIPT}
+    ${GRAPH_FILTERS_SCRIPT}
 
     ${chartZoomScript(CHART_GEOMETRY)}
+
+    ${STRUGGLE_FILTER_SCRIPT}
 
     ${PROGRAM_LIST_SCRIPT}
   </script>
