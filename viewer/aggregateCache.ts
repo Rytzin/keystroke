@@ -5,27 +5,31 @@ import {
   mergeContributions,
   listSessionFiles,
   type AggregateSummary,
+  MAP_METRICS,
   type BuildAggregateSummaryOptions,
   type FileContribution,
+  type MapFieldName,
 } from './aggregateViewer';
-import type { WordInstance } from './wordStats';
 
-// A FileContribution with its two Maps swapped for [key, value][] pairs, so
-// it round-trips through JSON.stringify/parse.
-export interface SerializedContribution {
-  startEpochMs: number;
-  totalEvents: number;
-  totalKeyPresses: number;
-  totalRepeats: number;
-  keycodeCounts: Array<[number, number]>;
-  wordCounts: Array<[string, number]>;
-  edgeCounts: Array<[string, number]>;
-  wordCountsNoStopWords: Array<[string, number]>;
-  edgeCountsNoStopWords: Array<[string, number]>;
-  wordInstances: WordInstance[];
-  programKeyPresses: Array<[string, number]>;
-  programLastUsedMs: Array<[string, number]>;
-}
+// The serialized twin of FileContribution: every Map becomes a [key, value][]
+// pair list so it round-trips through JSON.stringify/parse, and every other
+// field is carried through unchanged.
+//
+// Derived from FileContribution rather than declared alongside it, so adding a
+// field to the contribution automatically adds it here — the two can no longer
+// drift, which they previously could in either direction (a field added to only
+// one of the two hand-written mirrors below type-checked fine and produced
+// `undefined` at runtime).
+export type SerializedContribution = {
+  [K in keyof FileContribution]: FileContribution[K] extends Map<infer MK, infer MV>
+    ? Array<[MK, MV]>
+    : FileContribution[K];
+};
+
+// Serialization is driven by aggregateViewer's MAP_METRICS registry — the same
+// table mergeContributions folds with — so a new metric is picked up here with
+// no edit at all, and the two can never disagree about which fields are Maps.
+const MAP_FIELDS = Object.keys(MAP_METRICS) as MapFieldName[];
 
 export interface CachedFileEntry {
   size: number;
@@ -33,43 +37,37 @@ export interface CachedFileEntry {
   contribution: SerializedContribution;
 }
 
+// Bumped whenever the shape of a *cached* FileContribution changes. Fields
+// derived inside mergeContributions never need a bump — see the note on
+// buildCachedAggregateSummary below.
+//
+// 4: WordInstance carries a bare `process` instead of a full WindowContext, so
+//    window titles are no longer persisted into the cache.
+export const CACHE_VERSION = 4;
+
 export interface CacheData {
-  version: 3;
+  version: number;
   files: Record<string, CachedFileEntry>;
 }
 
+function emptyCache(): CacheData {
+  return { version: CACHE_VERSION, files: {} };
+}
+
 function serializeContribution(contribution: FileContribution): SerializedContribution {
-  return {
-    startEpochMs: contribution.startEpochMs,
-    totalEvents: contribution.totalEvents,
-    totalKeyPresses: contribution.totalKeyPresses,
-    totalRepeats: contribution.totalRepeats,
-    keycodeCounts: [...contribution.keycodeCounts],
-    wordCounts: [...contribution.wordCounts],
-    edgeCounts: [...contribution.edgeCounts],
-    wordCountsNoStopWords: [...contribution.wordCountsNoStopWords],
-    edgeCountsNoStopWords: [...contribution.edgeCountsNoStopWords],
-    wordInstances: contribution.wordInstances,
-    programKeyPresses: [...contribution.programKeyPresses],
-    programLastUsedMs: [...contribution.programLastUsedMs],
-  };
+  const serialized: Record<string, unknown> = { ...contribution };
+  for (const field of MAP_FIELDS) {
+    serialized[field] = [...contribution[field]];
+  }
+  return serialized as unknown as SerializedContribution;
 }
 
 function deserializeContribution(serialized: SerializedContribution): FileContribution {
-  return {
-    startEpochMs: serialized.startEpochMs,
-    totalEvents: serialized.totalEvents,
-    totalKeyPresses: serialized.totalKeyPresses,
-    totalRepeats: serialized.totalRepeats,
-    keycodeCounts: new Map(serialized.keycodeCounts),
-    wordCounts: new Map(serialized.wordCounts),
-    edgeCounts: new Map(serialized.edgeCounts),
-    wordCountsNoStopWords: new Map(serialized.wordCountsNoStopWords),
-    edgeCountsNoStopWords: new Map(serialized.edgeCountsNoStopWords),
-    wordInstances: serialized.wordInstances,
-    programKeyPresses: new Map(serialized.programKeyPresses),
-    programLastUsedMs: new Map(serialized.programLastUsedMs),
-  };
+  const contribution: Record<string, unknown> = { ...serialized };
+  for (const field of MAP_FIELDS) {
+    contribution[field] = new Map(serialized[field] as ReadonlyArray<readonly [unknown, unknown]>);
+  }
+  return contribution as unknown as FileContribution;
 }
 
 export function defaultCachePath(sessionsDir: string): string {
@@ -78,20 +76,21 @@ export function defaultCachePath(sessionsDir: string): string {
 
 export function loadCacheFile(cachePath: string): CacheData {
   if (!existsSync(cachePath)) {
-    return { version: 3, files: {} };
+    return emptyCache();
   }
   try {
     const parsed = JSON.parse(readFileSync(cachePath, 'utf8'));
-    if (parsed && parsed.version === 3 && typeof parsed.files === 'object') {
+    if (parsed && parsed.version === CACHE_VERSION && typeof parsed.files === 'object') {
       return parsed as CacheData;
     }
-    // A missing/older version (e.g. 1, from before per-program tracking
-    // existed; or 2, from before per-program last-used timestamps existed)
-    // is discarded rather than migrated — every file gets recomputed once
-    // and the cache heals itself on the next build.
-    return { version: 3, files: {} };
+    // A missing/older version (1, from before per-program tracking existed;
+    // 2, from before per-program last-used timestamps; 3, from before window
+    // titles were dropped from word instances) is discarded rather than
+    // migrated — every file gets recomputed once and the cache heals itself on
+    // the next build.
+    return emptyCache();
   } catch {
-    return { version: 3, files: {} };
+    return emptyCache();
   }
 }
 
@@ -100,13 +99,15 @@ export function saveCacheFile(cachePath: string, data: CacheData): void {
 }
 
 // Builds the same AggregateSummary as buildAggregateSummary, but reuses a
-// disk-persisted per-file cache for every session file except the
-// most-recently-modified one (by filename order — session filenames are
-// sortable timestamps, so the last one is always the newest). That file is
-// assumed to possibly still be growing (an active capture session appends
-// to it roughly once a second) and is always freshly decoded, never cached.
-// Every older file is a finished session that will never change again, so
-// once its contribution is cached, it never needs to be re-decoded.
+// disk-persisted per-file contribution keyed on the file's (size, mtimeMs).
+// Any append changes the size, so an actively-growing capture file invalidates
+// itself; a finished session never changes again and so is decoded exactly once
+// ever.
+//
+// Note the stat-then-read ordering below is deliberate. If the file grows
+// between the two, the entry is stored under the *smaller* pre-read size, so
+// the next build sees a mismatch and recomputes — the stale entry can never be
+// served. The failure direction is a wasted cache write, never wrong data.
 //
 // This is why AggregateSummary fields that are computed inside
 // mergeContributions (e.g. the totalWords/distinctWords family) never need a
@@ -125,35 +126,43 @@ export function buildCachedAggregateSummary(
 
   const cachePath = defaultCachePath(sessionsDir);
   const cache = loadCacheFile(cachePath);
-  const hotFile = files[files.length - 1];
   const nextFiles: CacheData['files'] = {};
   let dirty = false;
 
-  const contributions = files.map((filePath) => {
+  // flatMap, not map: one unreadable file must not blank the whole dashboard.
+  // readSessionFile only converts RangeError into graceful truncation, so a
+  // zero-length or non-.klog file throws from decodeHeader ('bad magic bytes'),
+  // and a file deleted between readdirSync and statSync throws ENOENT — both of
+  // which used to propagate all the way to the server's 500 handler. Skipping
+  // the bad file keeps the other N-1 readable sessions on the page; note this
+  // makes sessionCount the number of *readable* sessions, which is the honest
+  // number.
+  const contributions = files.flatMap((filePath) => {
     const name = basename(filePath);
-    const stat = statSync(filePath);
+    try {
+      const stat = statSync(filePath);
 
-    if (filePath !== hotFile) {
       const cached = cache.files[name];
       if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
         nextFiles[name] = cached;
-        return deserializeContribution(cached.contribution);
+        return [deserializeContribution(cached.contribution)];
       }
-    }
 
-    const contribution = computeFileContribution(filePath);
-    if (filePath !== hotFile) {
+      const contribution = computeFileContribution(filePath);
       nextFiles[name] = { size: stat.size, mtimeMs: stat.mtimeMs, contribution: serializeContribution(contribution) };
       dirty = true;
+      return [contribution];
+    } catch (err) {
+      console.warn(`Skipping unreadable session file ${name}:`, err);
+      return [];
     }
-    return contribution;
   });
 
   if (Object.keys(cache.files).length !== Object.keys(nextFiles).length) {
     dirty = true;
   }
   if (dirty) {
-    saveCacheFile(cachePath, { version: 3, files: nextFiles });
+    saveCacheFile(cachePath, { version: CACHE_VERSION, files: nextFiles });
   }
 
   return mergeContributions(contributions, options);

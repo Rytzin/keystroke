@@ -10,6 +10,7 @@ import {
   defaultCachePath,
   loadCacheFile,
   saveCacheFile,
+  CACHE_VERSION,
   type SerializedContribution,
 } from '../viewer/aggregateCache';
 
@@ -81,7 +82,7 @@ test('buildCachedAggregateSummary matches buildAggregateSummary on a fresh, unca
   }
 });
 
-test('buildCachedAggregateSummary persists a cache file to disk covering the non-hot file only', () => {
+test('buildCachedAggregateSummary persists a cache entry for every session file', () => {
   const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
   try {
     writeTwoFiles(dir);
@@ -90,7 +91,10 @@ test('buildCachedAggregateSummary persists a cache file to disk covering the non
     const cachePath = defaultCachePath(dir);
     assert.ok(existsSync(cachePath), 'expected a cache file to be written');
     const cache = loadCacheFile(cachePath);
-    assert.deepEqual(Object.keys(cache.files), ['20260101T000000.klog']);
+    // Every file is cacheable now: invalidation is by (size, mtimeMs), which
+    // an append always trips, so the newest file no longer needs a blanket
+    // "never cache this one" rule that made it re-decode on every page load.
+    assert.deepEqual(Object.keys(cache.files).sort(), ['20260101T000000.klog', '20260102T000000.klog']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -102,7 +106,7 @@ test('buildCachedAggregateSummary reuses a cached contribution for an unchanged,
     const { file1 } = writeTwoFiles(dir);
     const stat = statSync(file1);
     saveCacheFile(defaultCachePath(dir), {
-      version: 3,
+      version: CACHE_VERSION,
       files: {
         '20260101T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
       },
@@ -134,7 +138,7 @@ test('buildCachedAggregateSummary computes correct totals/distinct counts from a
     const { file1 } = writeTwoFiles(dir);
     const stat = statSync(file1);
     saveCacheFile(defaultCachePath(dir), {
-      version: 3,
+      version: CACHE_VERSION,
       files: {
         '20260101T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
       },
@@ -151,27 +155,55 @@ test('buildCachedAggregateSummary computes correct totals/distinct counts from a
   }
 });
 
-test('buildCachedAggregateSummary never trusts a cached entry for the most-recently-modified file', () => {
+test('buildCachedAggregateSummary serves the newest file from cache when its size and mtime are unchanged', () => {
   const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
   try {
     const { file2 } = writeTwoFiles(dir);
     const stat = statSync(file2);
     saveCacheFile(defaultCachePath(dir), {
-      version: 3,
+      version: CACHE_VERSION,
       files: {
         '20260102T000000.klog': { size: stat.size, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
       },
     });
 
     const summary = buildCachedAggregateSummary(dir);
+    // Previously the newest file was excluded from the cache unconditionally,
+    // which meant re-decoding the largest file on every render even when
+    // capture was stopped. A matching (size, mtimeMs) signature is now trusted
+    // for it like any other file.
+    assert.ok(
+      summary.topWords.some((w) => w.word === 'bogus' && w.count === 999),
+      'expected the planted cache entry to be used for the newest file',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildCachedAggregateSummary recomputes the newest file when it has grown since it was cached', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const { file2 } = writeTwoFiles(dir);
+    const stat = statSync(file2);
+    // A stale signature — exactly what an appending capture session produces,
+    // since every append changes the size.
+    saveCacheFile(defaultCachePath(dir), {
+      version: CACHE_VERSION,
+      files: {
+        '20260102T000000.klog': { size: stat.size - 1, mtimeMs: stat.mtimeMs, contribution: bogusContribution },
+      },
+    });
+
+    const summary = buildCachedAggregateSummary(dir);
     assert.ok(
       summary.topWords.some((w) => w.word === 'bye'),
-      'expected the hot file to be freshly decoded, ignoring any matching cache entry',
+      'expected the grown file to be freshly decoded',
     );
     assert.equal(
       summary.topWords.some((w) => w.word === 'bogus'),
       false,
-      'the hot file must never be served from cache, even with a matching size/mtime signature',
+      'a stale-signature entry must never be served',
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -210,7 +242,7 @@ test('loadCacheFile discards a cache file written under an older version instead
       oldVersionPath,
       JSON.stringify({ version: 1, files: { 'some.klog': { size: 1, mtimeMs: 1, contribution: bogusContribution } } }),
     );
-    assert.deepEqual(loadCacheFile(oldVersionPath), { version: 3, files: {} });
+    assert.deepEqual(loadCacheFile(oldVersionPath), { version: CACHE_VERSION, files: {} });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -250,11 +282,11 @@ test('loadCacheFile returns an empty cache for a missing or corrupt cache file, 
   const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
   try {
     const missingPath = join(dir, 'does-not-exist.json');
-    assert.deepEqual(loadCacheFile(missingPath), { version: 3, files: {} });
+    assert.deepEqual(loadCacheFile(missingPath), { version: CACHE_VERSION, files: {} });
 
     const corruptPath = join(dir, 'corrupt.json');
     writeFileSync(corruptPath, 'not valid json {{{');
-    assert.deepEqual(loadCacheFile(corruptPath), { version: 3, files: {} });
+    assert.deepEqual(loadCacheFile(corruptPath), { version: CACHE_VERSION, files: {} });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -279,13 +311,16 @@ test('buildCachedAggregateSummary prunes cache entries for session files that no
   try {
     const { file1 } = writeTwoFiles(dir);
     buildCachedAggregateSummary(dir);
-    assert.deepEqual(Object.keys(loadCacheFile(defaultCachePath(dir)).files), ['20260101T000000.klog']);
+    assert.deepEqual(
+      Object.keys(loadCacheFile(defaultCachePath(dir)).files).sort(),
+      ['20260101T000000.klog', '20260102T000000.klog'],
+    );
 
     rmSync(file1);
-    // Only the hot file (file2) remains, so nothing should be cached for
-    // it — the stale file1 entry should be pruned, not left behind forever.
+    // file2 remains and is itself cacheable now; what matters is that the
+    // entry for the deleted file1 is pruned rather than left behind forever.
     buildCachedAggregateSummary(dir);
-    assert.deepEqual(Object.keys(loadCacheFile(defaultCachePath(dir)).files), []);
+    assert.deepEqual(Object.keys(loadCacheFile(defaultCachePath(dir)).files), ['20260102T000000.klog']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,7 +1,10 @@
 import { createServer, type Server } from 'node:http';
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildCachedAggregateSummary } from '../viewer/aggregateCache';
+import { listSessionFiles } from '../viewer/aggregateViewer';
+import { programPathsFile } from '../src/programPaths';
 import { keycodeName } from '../viewer/keycodeNames';
 import { renderDashboardPage } from './page';
 import { resolveProgramIcons } from '../viewer/programIcon';
@@ -14,7 +17,54 @@ function asWordCounts(keycodes: Array<{ keycode: number; count: number }>): Word
   return keycodes.map(({ keycode, count }) => ({ word: keycodeName(keycode), count }));
 }
 
+// Identifies the exact inputs the rendered page depends on: every session file
+// and the program-path sidecar, by size and mtime. Any capture activity changes
+// one of them; nothing else can change the page.
+function renderInputsKey(sessionsDir: string): string {
+  const parts: string[] = [];
+  for (const filePath of listSessionFiles(sessionsDir)) {
+    try {
+      const stat = statSync(filePath);
+      parts.push(`${filePath}:${stat.size}:${stat.mtimeMs}`);
+    } catch {
+      // Vanished between listing and stat — the builder skips it too, and its
+      // absence is itself part of the key.
+      parts.push(`${filePath}:missing`);
+    }
+  }
+  try {
+    const stat = statSync(programPathsFile(sessionsDir));
+    parts.push(`paths:${stat.size}:${stat.mtimeMs}`);
+  } catch {
+    parts.push('paths:missing');
+  }
+  return parts.join('|');
+}
+
+// Rendering is expensive and entirely synchronous: two force-directed graph
+// layouts (O(n^2 * 400 iterations) each, ~90ms apiece at maxNodes 200), a full
+// cache reparse, and the whole merge. The server is long-lived and most
+// requests — reloads, a second tab, a hard refresh — arrive with byte-identical
+// inputs, so the result is memoized on the stat signature of those inputs.
+// Capture activity changes the signature and invalidates it immediately.
+let memo: { key: string; html: string } | null = null;
+
+// Test seam: drops the memo so a test can force a rebuild.
+export function resetDashboardMemo(): void {
+  memo = null;
+}
+
 export function buildDashboardHtml(sessionsDir: string): string {
+  const key = `${sessionsDir}\u0000${renderInputsKey(sessionsDir)}`;
+  if (memo !== null && memo.key === key) {
+    return memo.html;
+  }
+  const html = renderDashboard(sessionsDir);
+  memo = { key, html };
+  return html;
+}
+
+function renderDashboard(sessionsDir: string): string {
   const summary = buildCachedAggregateSummary(sessionsDir, { topLimit: 50, wordGraph: { maxNodes: 200 } });
   return renderDashboardPage({
     topWords: summary.topWords,

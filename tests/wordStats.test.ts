@@ -84,7 +84,7 @@ test('extractWordInstances records the gap between each letter and how many back
   // backspace, then the gap from i (the letter that got popped, not the
   // backspace itself) to e is still measured from the last accepted letter.
   const events = [keyDown(H, 0), keyDown(I, 100), keyDown(BACKSPACE, 250), keyDown(E, 400), keyDown(SPACE, 500)];
-  assert.deepEqual(extractWordInstances(events), [{ word: 'he', deltas: [100, 300], backspaceCount: 1, context: CONTEXT }]);
+  assert.deepEqual(extractWordInstances(events), [{ word: 'he', deltas: [100, 300], backspaceCount: 1, process: CONTEXT.process }]);
 });
 
 test('extractWordInstances gives each word instance its own deltas and backspace count', () => {
@@ -99,11 +99,11 @@ test('extractWordInstances gives each word instance its own deltas and backspace
     keyDown(SPACE, 1000),
   ];
   assert.deepEqual(extractWordInstances(events), [
-    { word: 'hi', deltas: [100], backspaceCount: 0, context: CONTEXT },
+    { word: 'hi', deltas: [100], backspaceCount: 0, process: CONTEXT.process },
     // "be" took 3 accepted letters (b, backspace, b, e) even though only 2
     // survive in the final word, so it has 2 deltas, not 1 — the discarded
     // keystroke is still real typing effort.
-    { word: 'be', deltas: [200, 200], backspaceCount: 1, context: CONTEXT },
+    { word: 'be', deltas: [200, 200], backspaceCount: 1, process: CONTEXT.process },
   ]);
 });
 
@@ -117,12 +117,12 @@ test('extractWordInstances discards deltas and backspaces from an abandoned atte
   ];
   // The 2300ms gap between the second h and i exceeds MAX_GAP_MS, so "h" and
   // its backspace are discarded — only "i" survives, with no predecessor.
-  assert.deepEqual(extractWordInstances(events), [{ word: 'i', deltas: [], backspaceCount: 0, context: CONTEXT }]);
+  assert.deepEqual(extractWordInstances(events), [{ word: 'i', deltas: [], backspaceCount: 0, process: CONTEXT.process }]);
 });
 
 test('extractWordInstances does not count a backspace against an already-empty buffer', () => {
   const events = [keyDown(BACKSPACE, 0), keyDown(H, 100), keyDown(I, 200), keyDown(SPACE, 300)];
-  assert.deepEqual(extractWordInstances(events), [{ word: 'hi', deltas: [100], backspaceCount: 0, context: CONTEXT }]);
+  assert.deepEqual(extractWordInstances(events), [{ word: 'hi', deltas: [100], backspaceCount: 0, process: CONTEXT.process }]);
 });
 
 test('extractWordInstances abandons an in-progress word on a context (active window) switch', () => {
@@ -134,7 +134,7 @@ test('extractWordInstances abandons an in-progress word on a context (active win
   // "h" was typed in CONTEXT, then the window switched before "i" — the
   // in-progress word is abandoned, so only "i" survives as its own instance.
   assert.deepEqual(extractWordInstances(events), [
-    { word: 'i', deltas: [], backspaceCount: 0, context: OTHER_CONTEXT },
+    { word: 'i', deltas: [], backspaceCount: 0, process: OTHER_CONTEXT.process },
   ]);
 });
 

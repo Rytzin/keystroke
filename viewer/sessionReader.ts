@@ -1,9 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { decodeHeader, decodeRecord, type KeyEventRecord, HEADER_LENGTH } from '../src/binaryFormat';
 import { keycodeName } from './keycodeNames';
-import type { WindowContext } from '../src/activeWindow';
-
-const UNKNOWN_CONTEXT: WindowContext = { process: 'Unknown', title: '' };
+import { UNKNOWN_CONTEXT, type WindowContext } from '../src/activeWindow';
 
 export interface DecodedEvent extends KeyEventRecord {
   absoluteMs: number;

@@ -8,6 +8,8 @@ import {
   iconCacheDir,
   iconCacheKey,
   extractIconsWithPowerShell,
+  resolvePowerShellCommand,
+  resetPowerShellProbe,
   type IconExtractor,
 } from '../viewer/programIcon';
 import { ProgramPathStore } from '../src/programPaths';
@@ -120,9 +122,42 @@ test('an extractor that throws degrades to no icons instead of taking the page d
   assert.equal(icons.size, 0);
 });
 
-test('extractIconsWithPowerShell returns nothing on a non-Windows platform', () => {
+test('extractIconsWithPowerShell reports a machine with no PowerShell as an unavailable batch', () => {
+  // Must throw rather than return empty: an empty result makes resolveProgramIcons
+  // write a permanent .none marker for every program, which would hide icons for
+  // good on a sessions directory later opened somewhere extraction does work.
+  assert.throws(
+    () => extractIconsWithPowerShell(new Map([['opera.exe', 'C:\\opera.exe']]), null),
+    /needs PowerShell/,
+  );
+});
+
+test('an empty batch is not an extraction attempt, even with no PowerShell', () => {
+  assert.equal(extractIconsWithPowerShell(new Map(), null).size, 0);
+});
+
+test('resolvePowerShellCommand caches its probe instead of spawning per render', () => {
+  resetPowerShellProbe();
+  const first = resolvePowerShellCommand();
+  const second = resolvePowerShellCommand();
+
+  assert.equal(first, second);
+  // Either a usable command or an explicit "not here" — never undefined.
+  assert.ok(first === null || first === 'powershell.exe');
+});
+
+test('extraction availability follows PowerShell, not the platform name', () => {
+  resetPowerShellProbe();
+  const command = resolvePowerShellCommand();
+
   if (process.platform === 'win32') {
+    assert.equal(command, 'powershell.exe', 'Windows must always resolve a command');
     return;
   }
-  assert.equal(extractIconsWithPowerShell(new Map([['opera.exe', 'C:\\opera.exe']])).size, 0);
+  // Elsewhere (WSL included) it depends on whether powershell.exe is reachable.
+  // The point of the change is that "not win32" alone no longer means "no icons":
+  // when a command IS found, a batch must be attempted rather than refused.
+  if (command !== null) {
+    assert.doesNotThrow(() => extractIconsWithPowerShell(new Map([['nope.exe', 'C:\\nope.exe']]), command));
+  }
 });

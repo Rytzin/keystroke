@@ -6,7 +6,7 @@ import type { WordInstance } from '../viewer/wordStats';
 const CONTEXT = { process: 'Unknown', title: '' };
 
 function instance(word: string): WordInstance {
-  return { word, deltas: [], backspaceCount: 0, context: CONTEXT };
+  return { word, deltas: [], backspaceCount: 0, process: CONTEXT.process };
 }
 
 test('computeWordGraph counts word frequency as nodes', () => {

@@ -3,7 +3,7 @@ import type { StruggleWord } from '../viewer/struggleWords';
 import type { WordGraph } from '../viewer/wordGraph';
 import type { ProgramBreakdown } from '../viewer/aggregateViewer';
 import { programFoldKey } from '../viewer/programName';
-import { computeChartLayout, tickToY, type BarGeometry } from './chart';
+import { computeChartLayout, tickToY, DEFAULT_BAR_GAP_RATIO, DEFAULT_TICK_COUNT, type BarGeometry } from './chart';
 import { computeGraphLayout } from './graphLayout';
 import {
   wheelScript,
@@ -11,8 +11,9 @@ import {
   BAR_READOUT_SCRIPT,
   GRAPH_ZOOM_SCRIPT,
   GRAPH_STOPWORDS_TOGGLE_SCRIPT,
-  CHART_ZOOM_SCRIPT,
+  chartZoomScript,
   PROGRAM_LIST_SCRIPT,
+  type ChartGeometry,
 } from './pageScript';
 
 const MARGIN_LEFT = 70;
@@ -54,6 +55,23 @@ function renderGridlines(yAxisTicks: number[], topTick: number): string {
 // narrows or widens (its twin constant lives there).
 const LABEL_MIN_SLOT_WIDTH = 46;
 
+// Distance from the plot's bottom edge down to a rotated bar label's anchor.
+const LABEL_Y_OFFSET = 15;
+
+// The one description of the plot's geometry, shared by the server-side render
+// below and the client-side re-layout in chartZoomScript. Previously both sides
+// carried their own copy of these numbers as literals.
+const CHART_GEOMETRY: ChartGeometry = {
+  MARGIN_LEFT,
+  MARGIN_TOP,
+  CHART_WIDTH,
+  CHART_HEIGHT,
+  BAR_GAP_RATIO: DEFAULT_BAR_GAP_RATIO,
+  LABEL_Y_OFFSET,
+  LABEL_MIN_SLOT_WIDTH,
+  TICK_COUNT: DEFAULT_TICK_COUNT,
+};
+
 function renderBarLabels(bars: BarGeometry[]): string {
   const slotWidth = bars.length > 0 ? CHART_WIDTH / bars.length : CHART_WIDTH;
   const display = slotWidth >= LABEL_MIN_SLOT_WIDTH ? 'block' : 'none';
@@ -61,7 +79,7 @@ function renderBarLabels(bars: BarGeometry[]): string {
     .map((bar) => {
       const x = MARGIN_LEFT + bar.x;
       const labelX = x + bar.width / 2;
-      const labelY = MARGIN_TOP + CHART_HEIGHT + 15;
+      const labelY = MARGIN_TOP + CHART_HEIGHT + LABEL_Y_OFFSET;
       return `
         <text class="word-label" x="${labelX}" y="${labelY}" text-anchor="end"
               transform="rotate(-45 ${labelX} ${labelY})" style="display: ${display}">${escapeXml(bar.word)}</text>`;
@@ -73,7 +91,77 @@ function renderPlotClipDefs(clipId: string): string {
   return `<defs><clipPath id="${clipId}"><rect x="${MARGIN_LEFT}" y="${MARGIN_TOP}" width="${CHART_WIDTH}" height="${CHART_HEIGHT}" /></clipPath></defs>`;
 }
 
-const WHEEL_TABS = ['Insights', 'Struggle', 'Programs', 'Sessions', 'Pace', 'Graph'];
+function comingSoonPanel(label: string): string {
+  return `<p class="coming-soon">${escapeXml(label)} &mdash; coming soon.</p>`;
+}
+
+function renderInsightsPanel(data: DashboardData): string {
+  return `<svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
+      ${renderPlotClipDefs(INSIGHTS_CLIP_ID)}
+      ${renderInsightsScenes(data)}
+    </svg>
+    ${renderBarReadout('insights')}
+    <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>
+    <div class="chart-controls" data-mode="words" data-topn="${DEFAULT_TOP_N}">
+      <div class="segmented" role="group" aria-label="Chart data">
+        <button type="button" class="segment active" data-mode-button="words">Words</button>
+        <button type="button" class="segment" data-mode-button="characters">Characters</button>
+      </div>
+      <div class="segmented" role="group" aria-label="Top N">
+        ${TOP_N_OPTIONS.map(
+          (n) =>
+            `<button type="button" class="segment${n === DEFAULT_TOP_N ? ' active' : ''}" data-topn-button="${n}">Top ${n}</button>`,
+        ).join('')}
+      </div>
+      <label class="hide-space-toggle">
+        <input type="checkbox" class="hide-space-checkbox" />
+        Hide space
+      </label>
+      <label class="hide-stopwords-toggle">
+        <input type="checkbox" class="hide-stopwords-checkbox" />
+        Hide stop words
+      </label>
+    </div>`;
+}
+
+function renderStrugglePanel(data: DashboardData): string {
+  if (data.struggleWords.length === 0) {
+    return `<p class="coming-soon">Not enough repeated words yet &mdash; a word needs to be typed at least twice before it can be scored.</p>`;
+  }
+  return `<svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
+      ${renderPlotClipDefs(STRUGGLE_CLIP_ID)}
+      ${renderStruggleScene(data.struggleWords)}
+    </svg>
+    ${renderBarReadout('struggle')}
+    <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>`;
+}
+
+function renderProgramsPanel(data: DashboardData): string {
+  if (data.byProgram.length === 0) {
+    return `<p class="coming-soon">Not enough program data yet &mdash; keep typing and the apps you use will show up here.</p>`;
+  }
+  return renderProgramList(data.byProgram, data.programIcons ?? new Map());
+}
+
+// One tab = one spoke on the wheel + one panel, derived from a single entry.
+// These were previously two hand-maintained lists 800 lines apart, and a
+// mismatch produced a spoke that rotated to a blank screen with no error.
+interface TabDescriptor {
+  name: string;
+  render(data: DashboardData): string;
+}
+
+// Order is the wheel order, and the first entry is the tab shown on load.
+const TABS: TabDescriptor[] = [
+  { name: 'Insights', render: renderInsightsPanel },
+  { name: 'Struggle', render: renderStrugglePanel },
+  { name: 'Programs', render: renderProgramsPanel },
+  { name: 'Sessions', render: () => comingSoonPanel('Sessions view') },
+  { name: 'Pace', render: () => comingSoonPanel('Pace view') },
+  { name: 'Graph', render: (data) => renderGraphScene(data.wordGraph, data.wordGraphNoStopWords) },
+];
+
+const WHEEL_TABS = TABS.map((tab) => tab.name);
 const WHEEL_SIZE = 400;
 const WHEEL_BOTTOM_OFFSET = -270;
 const SPOKE_RADIUS = 160;
@@ -912,62 +1000,12 @@ export function renderDashboardPage(data: DashboardData): string {
     <div class="title">Keystroke</div>
     <div class="header-meta">All time</div>
   </div>
-  <div class="tab-panel" data-tab="Insights">
-    <svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
-      ${renderPlotClipDefs(INSIGHTS_CLIP_ID)}
-      ${renderInsightsScenes(data)}
-    </svg>
-    ${renderBarReadout('insights')}
-    <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>
-    <div class="chart-controls" data-mode="words" data-topn="${DEFAULT_TOP_N}">
-      <div class="segmented" role="group" aria-label="Chart data">
-        <button type="button" class="segment active" data-mode-button="words">Words</button>
-        <button type="button" class="segment" data-mode-button="characters">Characters</button>
-      </div>
-      <div class="segmented" role="group" aria-label="Top N">
-        ${TOP_N_OPTIONS.map(
-          (n) =>
-            `<button type="button" class="segment${n === DEFAULT_TOP_N ? ' active' : ''}" data-topn-button="${n}">Top ${n}</button>`,
-        ).join('')}
-      </div>
-      <label class="hide-space-toggle">
-        <input type="checkbox" class="hide-space-checkbox" />
-        Hide space
-      </label>
-      <label class="hide-stopwords-toggle">
-        <input type="checkbox" class="hide-stopwords-checkbox" />
-        Hide stop words
-      </label>
-    </div>
-  </div>
-  <div class="tab-panel" data-tab="Struggle" style="display: none">
-    ${
-      data.struggleWords.length > 0
-        ? `<svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
-      ${renderPlotClipDefs(STRUGGLE_CLIP_ID)}
-      ${renderStruggleScene(data.struggleWords)}
-    </svg>
-    ${renderBarReadout('struggle')}
-    <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>`
-        : `<p class="coming-soon">Not enough repeated words yet &mdash; a word needs to be typed at least twice before it can be scored.</p>`
-    }
-  </div>
-  <div class="tab-panel" data-tab="Programs" style="display: none">
-    ${
-      data.byProgram.length > 0
-        ? renderProgramList(data.byProgram, data.programIcons ?? new Map())
-        : `<p class="coming-soon">Not enough program data yet &mdash; keep typing and the apps you use will show up here.</p>`
-    }
-  </div>
-  <div class="tab-panel" data-tab="Sessions" style="display: none">
-    <p class="coming-soon">Sessions view &mdash; coming soon.</p>
-  </div>
-  <div class="tab-panel" data-tab="Pace" style="display: none">
-    <p class="coming-soon">Pace view &mdash; coming soon.</p>
-  </div>
-  <div class="tab-panel" data-tab="Graph" style="display: none">
-    ${renderGraphScene(data.wordGraph, data.wordGraphNoStopWords)}
-  </div>
+  ${TABS.map(
+    (tab, index) =>
+      `<div class="tab-panel" data-tab="${escapeXml(tab.name)}"${index === 0 ? '' : ' style="display: none"'}>
+    ${tab.render(data)}
+  </div>`,
+  ).join('\n  ')}
   <div class="wheel" role="button" tabindex="0" aria-label="Click the left or right side, or press an arrow key, to spin between dashboards">
     ${renderSpokes()}
   </div>
@@ -992,7 +1030,7 @@ export function renderDashboardPage(data: DashboardData): string {
 
     ${GRAPH_STOPWORDS_TOGGLE_SCRIPT}
 
-    ${CHART_ZOOM_SCRIPT}
+    ${chartZoomScript(CHART_GEOMETRY)}
 
     ${PROGRAM_LIST_SCRIPT}
   </script>

@@ -1,9 +1,11 @@
 import type { WordCount } from '../viewer/wordStats';
 
-// The client-side chart zoom (web/pageScript.ts's CHART_ZOOM_SCRIPT) restates
+// The client-side chart zoom (web/pageScript.ts's chartZoomScript) restates
 // computeYAxisTicks and the bar-geometry math below in plain JS, so it can
 // recompute layout in-browser as the zoomed rank window changes without a
-// round trip to the server. Keep the two in sync if this math changes.
+// round trip to the server. The *numbers* are no longer duplicated — page.ts
+// passes them in via ChartGeometry — but this math still has a twin there, so
+// keep the two in sync if it changes.
 
 export interface BarGeometry {
   word: string;
@@ -30,8 +32,8 @@ export interface ChartOptions {
 
 const DEFAULT_CHART_WIDTH = 700;
 const DEFAULT_CHART_HEIGHT = 300;
-const DEFAULT_BAR_GAP_RATIO = 0.3;
-const DEFAULT_TICK_COUNT = 4;
+export const DEFAULT_BAR_GAP_RATIO = 0.3;
+export const DEFAULT_TICK_COUNT = 4;
 
 export function computeYAxisTicks(maxCount: number, desiredTickCount = DEFAULT_TICK_COUNT): number[] {
   if (maxCount <= 0) {

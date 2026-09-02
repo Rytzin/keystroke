@@ -403,22 +403,36 @@ export const GRAPH_STOPWORDS_TOGGLE_SCRIPT = `
       });
     })();`;
 
+// The geometry the server drew the bars with. Passed in rather than restated as
+// literals here: the client re-lays out every bar on the first scroll or pan, so
+// if these ever disagreed with page.ts the chart would silently jump to a
+// different scale on first interaction — a visual-only failure nothing would
+// type-check or test.
+export interface ChartGeometry {
+  MARGIN_LEFT: number;
+  MARGIN_TOP: number;
+  CHART_WIDTH: number;
+  CHART_HEIGHT: number;
+  BAR_GAP_RATIO: number;
+  LABEL_Y_OFFSET: number;
+  LABEL_MIN_SLOT_WIDTH: number;
+  TICK_COUNT: number;
+}
+
 // Bar-geometry and nice-tick math restated here for the browser, rather than
 // imported from web/chart.ts — deliberate duplication (see chart.ts's
 // comment) matching the no-build-step, single-self-contained-response
 // precedent set by GRAPH_ZOOM_SCRIPT above.
-export const CHART_ZOOM_SCRIPT = `
+export function chartZoomScript(geometry: ChartGeometry): string {
+  const declarations = Object.entries(geometry)
+    .map(([name, value]) => `      var ${name} = ${JSON.stringify(value)};`)
+    .join('\n');
+  return `
     (function () {
-      var MARGIN_LEFT = 70;
-      var MARGIN_TOP = 20;
-      var CHART_WIDTH = 1000;
-      var CHART_HEIGHT = 460;
-      var BAR_GAP_RATIO = 0.3;
-      var LABEL_Y_OFFSET = 15;
+${declarations}
+      // Interaction tuning, with no server-side counterpart.
       var MIN_BARS = 3;
-      var LABEL_MIN_SLOT_WIDTH = 46;
       var ZOOM_FACTOR = 1.1;
-      var TICK_COUNT = 4;
       var DRAG_CLICK_THRESHOLD = 3;
 
       // Twin of computeYAxisTicks in web/chart.ts.
@@ -752,6 +766,7 @@ export const CHART_ZOOM_SCRIPT = `
         });
       };
     })();`;
+}
 
 // Programs tab: a scrollable list rather than a bar chart, so it reuses the
 // same "container gets is-hovering, item gets is-active" idiom as

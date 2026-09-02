@@ -1,14 +1,10 @@
 import { uIOhook } from 'uiohook-napi';
 import type { SessionWriter } from './sessionWriter';
 import { KeyRepeatTracker, toRawKeyEvent } from './hookEvents';
-import { readForegroundWindow, type WindowContext } from './activeWindow';
+import { readForegroundWindow, contextsEqual, type WindowContext } from './activeWindow';
 import type { ProgramPathStore } from './programPaths';
 
 export const CONTEXT_POLL_INTERVAL_MS = 3000;
-
-function contextsEqual(a: WindowContext, b: WindowContext): boolean {
-  return a.process === b.process && a.title === b.title;
-}
 
 // Runs on its own timer, entirely off the keydown/keyup hot path below, so
 // polling the foreground window can never add latency to keystroke capture.

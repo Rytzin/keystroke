@@ -6,7 +6,7 @@ import type { WordInstance } from '../viewer/wordStats';
 const CONTEXT = { process: 'Unknown', title: '' };
 
 function instance(word: string, deltas: number[], backspaceCount = 0): WordInstance {
-  return { word, deltas, backspaceCount, context: CONTEXT };
+  return { word, deltas, backspaceCount, process: CONTEXT.process };
 }
 
 test('computeStruggleWords excludes words seen only once', () => {

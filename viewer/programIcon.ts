@@ -44,29 +44,88 @@ $input | ForEach-Object {
 $out | ConvertTo-Json -Compress
 `;
 
-export function extractIconsWithPowerShell(paths: Map<string, string>): Map<string, Buffer> {
+// What actually decides whether icons can be extracted is whether PowerShell
+// can be reached — not whether this is Windows. Under WSL2 the Windows
+// filesystem is mounted and powershell.exe is on PATH, and the paths recorded
+// in .program-paths.json are already Windows-style, so it understands them
+// unchanged. Gating on process.platform meant the dashboard rendered every
+// program as a letter tile whenever it was served from the WSL side of a
+// dual checkout, even though extraction would have worked.
+//
+// Probed once per process and cached: `undefined` = not yet probed, `null` =
+// no PowerShell here.
+let powerShellCommand: string | null | undefined;
+
+export function resolvePowerShellCommand(): string | null {
+  if (powerShellCommand !== undefined) {
+    return powerShellCommand;
+  }
+  if (process.platform === 'win32') {
+    powerShellCommand = 'powershell.exe';
+    return powerShellCommand;
+  }
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], {
+      timeout: 20_000,
+      stdio: 'ignore',
+    });
+    powerShellCommand = 'powershell.exe';
+  } catch {
+    powerShellCommand = null;
+  }
+  return powerShellCommand;
+}
+
+// Test seam: forget the cached probe result.
+export function resetPowerShellProbe(): void {
+  powerShellCommand = undefined;
+}
+
+export function extractIconsWithPowerShell(
+  paths: Map<string, string>,
+  powerShell: string | null = resolvePowerShellCommand(),
+): Map<string, Buffer> {
   const icons = new Map<string, Buffer>();
-  if (process.platform !== 'win32' || paths.size === 0) {
+  if (paths.size === 0) {
     return icons;
+  }
+  // Not "these exes have no icon" but "this machine cannot look" — the same
+  // distinction the catch below draws. Returning an empty map here would make
+  // resolveProgramIcons write a permanent .none marker for every program, so a
+  // sessions directory that ever met a machine without PowerShell would keep
+  // its icons hidden afterwards even on Windows. Throwing routes it into the
+  // no-markers path instead.
+  if (powerShell === null) {
+    throw new Error(`Icon extraction needs PowerShell, which is not available on this machine (${process.platform})`);
   }
   try {
     const stdin = [...paths].map(([name, path]) => `${name}|${path}`).join('\n');
     const stdout = execFileSync(
-      'powershell.exe',
+      powerShell,
       ['-NoProfile', '-NonInteractive', '-Command', EXTRACT_SCRIPT],
       { input: stdin, encoding: 'utf8', timeout: 30_000, windowsHide: true },
     );
     const parsed: unknown = JSON.parse(stdout.trim() || '{}');
     if (typeof parsed !== 'object' || parsed === null) {
-      return icons;
+      // Also a batch-level failure, for the same reason as the catch below —
+      // not evidence that any individual exe lacks an icon.
+      throw new Error(`Icon extraction returned a non-object result: ${typeof parsed}`);
     }
     for (const [name, base64] of Object.entries(parsed as Record<string, unknown>)) {
       if (typeof base64 === 'string' && base64.length > 0) {
         icons.set(name, Buffer.from(base64, 'base64'));
       }
     }
-  } catch {
-    // No icons this time round; nothing is cached, so a later render retries.
+  } catch (err) {
+    // A batch-level failure (timeout, spawn failure, unparseable output) is NOT
+    // the same as "these exes have no icon", and must not be reported as an
+    // empty result: resolveProgramIcons writes a permanent .none marker for
+    // every name the extractor omits, so swallowing this here would mark every
+    // pending program icon-less forever. Throwing routes it into that
+    // function's outer catch instead, which degrades to "no icons this render,
+    // no markers written" — so a later render retries. Per-exe failures are
+    // still skipped silently, inside EXTRACT_SCRIPT's own `catch {}`.
+    throw new Error('Icon extraction batch failed', { cause: err });
   }
   return icons;
 }

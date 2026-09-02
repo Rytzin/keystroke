@@ -1,6 +1,7 @@
 import type { DecodedEvent } from './sessionReader';
-import type { WindowContext } from '../src/activeWindow';
+import { contextsEqual, type WindowContext } from '../src/activeWindow';
 import { keycodeName, isLetterKey, SPACE_KEYCODE, BACKSPACE_KEYCODE } from './keycodeNames';
+import { topNEntries } from './topN';
 
 // A word is a run of letters, each typed within MAX_GAP_MS of the previous
 // one, terminated by Space. OS auto-repeat is ignored so holding a key
@@ -19,11 +20,14 @@ export interface WordInstance {
   word: string;
   deltas: number[];
   backspaceCount: number;
-  context: WindowContext;
-}
-
-function sameContext(a: WindowContext, b: WindowContext): boolean {
-  return a.process === b.process && a.title === b.title;
+  // The foreground process name only — deliberately NOT the full WindowContext.
+  // The window title is needed while a word is being built (a title change ends
+  // the word, see contextsEqual) but is never read again afterwards, and
+  // these instances are persisted verbatim into sessions/.aggregate-cache.json.
+  // Keeping titles here would copy up to MAX_TITLE_BYTES of document names,
+  // page titles and URLs into a second, larger file for every word ever typed —
+  // data the .klog format deliberately bounds.
+  process: string;
 }
 
 export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
@@ -52,11 +56,19 @@ export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
     // A word can't span an app/window switch — same reasoning as a session
     // boundary in aggregateViewer.ts, just triggered by a context change
     // instead of a file boundary.
-    if (buffer.length > 0 && bufferContext !== null && !sameContext(bufferContext, event.context)) {
+    if (buffer.length > 0 && bufferContext !== null && !contextsEqual(bufferContext, event.context)) {
       reset();
     }
 
     if (event.keycode === BACKSPACE_KEYCODE) {
+      // Same auto-repeat guard the Space and letter branches already apply:
+      // holding Backspace to erase a word is one correction, not one per
+      // repeat. Without this, a single held key inflates avgBackspaces and —
+      // because computeStruggleWords normalizes every word against
+      // maxBackspaces — compresses every other word's score toward zero.
+      if (event.isRepeat) {
+        continue;
+      }
       if (buffer.length > 0) {
         backspaceCount += 1;
       }
@@ -66,7 +78,7 @@ export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
 
     if (event.keycode === SPACE_KEYCODE) {
       if (!event.isRepeat && buffer.length > 0 && bufferContext !== null) {
-        instances.push({ word: buffer, deltas, backspaceCount, context: bufferContext });
+        instances.push({ word: buffer, deltas, backspaceCount, process: bufferContext.process });
       }
       reset();
       continue;
@@ -114,10 +126,6 @@ export interface WordCount {
   count: number;
 }
 
-export function topWords(counts: Map<string, number>, limit = 10, exclude: Set<string> = new Set()): WordCount[] {
-  return [...counts.entries()]
-    .filter(([word]) => !exclude.has(word))
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, limit)
-    .map(([word, count]) => ({ word, count }));
+export function topWords(counts: Map<string, number>, limit = 10, exclude: ReadonlySet<string> = new Set()): WordCount[] {
+  return topNEntries(counts, limit, exclude).map(([word, count]) => ({ word, count }));
 }

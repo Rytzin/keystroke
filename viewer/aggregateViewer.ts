@@ -6,6 +6,7 @@ import { extractWordInstances, countWords, topWords, type WordCount, type WordIn
 import { computeStruggleWords, type StruggleWord } from './struggleWords';
 import { countAdjacentWordPairs, buildWordGraph, type WordGraph, type WordGraphOptions } from './wordGraph';
 import { STOP_WORDS } from './stopWords';
+import { topNEntries } from './topN';
 import { programDisplayName, programFoldKey } from './programName';
 
 export function listSessionFiles(dir: string): string[] {
@@ -66,13 +67,9 @@ export interface ProgramBreakdown {
 function topNKeycodes(
   counts: Map<number, number>,
   limit: number,
-  exclude: Set<number> = new Set(),
+  exclude: ReadonlySet<number> = new Set(),
 ): Array<{ keycode: number; count: number }> {
-  return [...counts.entries()]
-    .filter(([keycode]) => !exclude.has(keycode))
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, limit)
-    .map(([keycode, count]) => ({ keycode, count }));
+  return topNEntries(counts, limit, exclude).map(([keycode, count]) => ({ keycode, count }));
 }
 
 export interface BuildAggregateSummaryOptions {
@@ -104,18 +101,89 @@ export interface FileContribution {
   programLastUsedMs: Map<string, number>;
 }
 
+// Every Map-valued field of FileContribution, with how two files' values for
+// the same key are combined. This table is the single source of truth for the
+// mechanical half of adding a per-file metric: mergeContributions builds its
+// accumulators and runs its merge from it, and aggregateCache serializes from
+// it. Adding a metric is then three things — the field on FileContribution, one
+// line here, and the code that actually populates it — instead of a dozen
+// parallel edits across two files.
+export type MapMergeStrategy = 'add' | 'max';
+
+export const MAP_METRICS = {
+  keycodeCounts: 'add',
+  wordCounts: 'add',
+  edgeCounts: 'add',
+  wordCountsNoStopWords: 'add',
+  edgeCountsNoStopWords: 'add',
+  programKeyPresses: 'add',
+  // Latest wins, not a sum — this is a timestamp, not a count.
+  programLastUsedMs: 'max',
+} as const satisfies Record<string, MapMergeStrategy>;
+
+export type MapFieldName = keyof typeof MAP_METRICS;
+
+// Exhaustiveness guard: if FileContribution gains a Map field that is missing
+// from MAP_METRICS, this fails to compile naming the offending field, rather
+// than silently dropping the metric at merge and cache time.
+type ContributionMapFields = {
+  [K in keyof FileContribution]-?: FileContribution[K] extends Map<unknown, unknown> ? K : never;
+}[keyof FileContribution];
+type UnregisteredMapField = Exclude<ContributionMapFields, MapFieldName>;
+const _everyMapFieldRegistered: [UnregisteredMapField] extends [never] ? true : UnregisteredMapField = true;
+void _everyMapFieldRegistered;
+
+type ContributionMaps = Pick<FileContribution, MapFieldName>;
+type AnyCountMap = Map<unknown, number>;
+
+const MAP_FIELD_NAMES = Object.keys(MAP_METRICS) as MapFieldName[];
+
+function emptyMaps(): ContributionMaps {
+  const maps: Record<string, AnyCountMap> = {};
+  for (const field of MAP_FIELD_NAMES) {
+    maps[field] = new Map();
+  }
+  return maps as unknown as ContributionMaps;
+}
+
+// Folds one file's maps into an accumulator, honouring each metric's strategy.
+function mergeMaps(target: ContributionMaps, source: ContributionMaps): void {
+  for (const field of MAP_FIELD_NAMES) {
+    const strategy = MAP_METRICS[field];
+    const destination = (target as unknown as Record<string, AnyCountMap>)[field];
+    const incoming = (source as unknown as Record<string, AnyCountMap>)[field];
+    for (const [key, value] of incoming) {
+      const existing = destination.get(key);
+      if (existing === undefined) {
+        destination.set(key, value);
+      } else {
+        destination.set(key, strategy === 'max' ? Math.max(existing, value) : existing + value);
+      }
+    }
+  }
+}
+
+// The `map.set(k, (map.get(k) ?? 0) + n)` idiom, which was open-coded at ten
+// call sites across this file.
+function bump<K>(map: Map<K, number>, key: K, by = 1): void {
+  map.set(key, (map.get(key) ?? 0) + by);
+}
+
 export function computeFileContribution(filePath: string): FileContribution {
   const { startEpochMs, events } = readSessionFile(filePath);
   let totalEvents = 0;
   let totalKeyPresses = 0;
   let totalRepeats = 0;
-  const keycodeCounts = new Map<number, number>();
-  const wordCounts = new Map<string, number>();
-  const edgeCounts = new Map<string, number>();
-  const wordCountsNoStopWords = new Map<string, number>();
-  const edgeCountsNoStopWords = new Map<string, number>();
-  const programKeyPresses = new Map<string, number>();
-  const programLastUsedMs = new Map<string, number>();
+  const maps = emptyMaps();
+  const {
+    keycodeCounts,
+    wordCounts,
+    edgeCounts,
+    wordCountsNoStopWords,
+    edgeCountsNoStopWords,
+    programKeyPresses,
+    programLastUsedMs,
+  } = maps;
 
   totalEvents += events.length;
   for (const event of events) {
@@ -127,8 +195,8 @@ export function computeFileContribution(filePath: string): FileContribution {
       continue;
     }
     totalKeyPresses += 1;
-    keycodeCounts.set(event.keycode, (keycodeCounts.get(event.keycode) ?? 0) + 1);
-    programKeyPresses.set(event.context.process, (programKeyPresses.get(event.context.process) ?? 0) + 1);
+    bump(keycodeCounts, event.keycode);
+    bump(programKeyPresses, event.context.process);
     programLastUsedMs.set(
       event.context.process,
       Math.max(programLastUsedMs.get(event.context.process) ?? 0, event.absoluteMs),
@@ -140,12 +208,12 @@ export function computeFileContribution(filePath: string): FileContribution {
   // interrupts whatever was mid-word.
   const instances = extractWordInstances(events);
   for (const [word, count] of countWords(instances.map((instance) => instance.word))) {
-    wordCounts.set(word, (wordCounts.get(word) ?? 0) + count);
+    bump(wordCounts, word, count);
   }
   // Co-occurrence edges are counted per-file too — same reasoning as the
   // comment above: adjacency across a session boundary isn't real.
   for (const [key, weight] of countAdjacentWordPairs(instances)) {
-    edgeCounts.set(key, (edgeCounts.get(key) ?? 0) + weight);
+    bump(edgeCounts, key, weight);
   }
 
   // Stop words are dropped from the sequence *before* adjacency is
@@ -157,10 +225,10 @@ export function computeFileContribution(filePath: string): FileContribution {
   // under "the"/"to"/"it" connecting to almost everything.
   const contentInstances = instances.filter((instance) => !STOP_WORDS.has(instance.word));
   for (const [word, count] of countWords(contentInstances.map((instance) => instance.word))) {
-    wordCountsNoStopWords.set(word, (wordCountsNoStopWords.get(word) ?? 0) + count);
+    bump(wordCountsNoStopWords, word, count);
   }
   for (const [key, weight] of countAdjacentWordPairs(contentInstances)) {
-    edgeCountsNoStopWords.set(key, (edgeCountsNoStopWords.get(key) ?? 0) + weight);
+    bump(edgeCountsNoStopWords, key, weight);
   }
 
   return {
@@ -168,21 +236,9 @@ export function computeFileContribution(filePath: string): FileContribution {
     totalEvents,
     totalKeyPresses,
     totalRepeats,
-    keycodeCounts,
-    wordCounts,
-    edgeCounts,
-    wordCountsNoStopWords,
-    edgeCountsNoStopWords,
     wordInstances: instances,
-    programKeyPresses,
-    programLastUsedMs,
+    ...maps,
   };
-}
-
-function addCounts<K>(target: Map<K, number>, source: Map<K, number>): void {
-  for (const [key, count] of source) {
-    target.set(key, (target.get(key) ?? 0) + count);
-  }
 }
 
 export function mergeContributions(
@@ -195,14 +251,17 @@ export function mergeContributions(
   let totalEvents = 0;
   let totalKeyPresses = 0;
   let totalRepeats = 0;
-  const keycodeCounts = new Map<number, number>();
-  const wordCounts = new Map<string, number>();
-  const edgeCounts = new Map<string, number>();
-  const wordCountsNoStopWords = new Map<string, number>();
-  const edgeCountsNoStopWords = new Map<string, number>();
+  const merged = emptyMaps();
+  const {
+    keycodeCounts,
+    wordCounts,
+    edgeCounts,
+    wordCountsNoStopWords,
+    edgeCountsNoStopWords,
+    programKeyPresses,
+    programLastUsedMs,
+  } = merged;
   const wordInstances: WordInstance[] = [];
-  const programKeyPresses = new Map<string, number>();
-  const programLastUsedMs = new Map<string, number>();
 
   for (const contribution of contributions) {
     if (earliestStartMs === null || contribution.startEpochMs < earliestStartMs) {
@@ -214,15 +273,15 @@ export function mergeContributions(
     totalEvents += contribution.totalEvents;
     totalKeyPresses += contribution.totalKeyPresses;
     totalRepeats += contribution.totalRepeats;
-    addCounts(keycodeCounts, contribution.keycodeCounts);
-    addCounts(wordCounts, contribution.wordCounts);
-    addCounts(edgeCounts, contribution.edgeCounts);
-    addCounts(wordCountsNoStopWords, contribution.wordCountsNoStopWords);
-    addCounts(edgeCountsNoStopWords, contribution.edgeCountsNoStopWords);
-    wordInstances.push(...contribution.wordInstances);
-    addCounts(programKeyPresses, contribution.programKeyPresses);
-    for (const [process, lastUsedMs] of contribution.programLastUsedMs) {
-      programLastUsedMs.set(process, Math.max(programLastUsedMs.get(process) ?? 0, lastUsedMs));
+    // Every Map metric folds in one call, each using its registered strategy
+    // (sum for counts, latest-wins for the last-used timestamp).
+    mergeMaps(merged, contribution);
+    // Appended one at a time, not via push(...spread): spreading passes every
+    // element as a function argument, which throws RangeError once the array
+    // passes V8's argument limit (~125k). Both this and the per-program list
+    // below are unbounded in the number of words the user has ever typed.
+    for (const instance of contribution.wordInstances) {
+      wordInstances.push(instance);
     }
   }
 
@@ -244,9 +303,9 @@ export function mergeContributions(
 
   const wordsByProgram = new Map<string, string[]>();
   for (const instance of wordInstances) {
-    const list = wordsByProgram.get(instance.context.process) ?? [];
+    const list = wordsByProgram.get(instance.process) ?? [];
     list.push(instance.word);
-    wordsByProgram.set(instance.context.process, list);
+    wordsByProgram.set(instance.process, list);
   }
 
   // programKeyPresses/wordsByProgram/programLastUsedMs are all keyed on the
@@ -278,7 +337,9 @@ export function mergeContributions(
       entry.label = programDisplayName(process);
     }
     entry.lastUsedMs = Math.max(entry.lastUsedMs, programLastUsedMs.get(process) ?? 0);
-    entry.words.push(...(wordsByProgram.get(process) ?? []));
+    for (const word of wordsByProgram.get(process) ?? []) {
+      entry.words.push(word);
+    }
     folded.set(foldKey, entry);
   }
 

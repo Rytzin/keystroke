@@ -13,7 +13,18 @@ export interface WindowContext {
   path?: string;
 }
 
-const UNKNOWN_CONTEXT: WindowContext = { process: 'Unknown', title: '' };
+// The single definition of "we could not tell which window was focused".
+// Exported because sessionReader stamps decoded events with the same value for
+// files written before context capture existed — the two must not drift.
+export const UNKNOWN_CONTEXT: WindowContext = { process: 'Unknown', title: '' };
+
+// Two contexts are the same window if both the process and the title match: a
+// title change within one app (a new tab, a different document) is a context
+// change. Used by the capture poller to decide when to write a context record,
+// and by word extraction to decide when a word can no longer continue.
+export function contextsEqual(a: WindowContext, b: WindowContext): boolean {
+  return a.process === b.process && a.title === b.title;
+}
 const MAX_TITLE_BYTES = 255;
 
 // The image path always comes from QueryFullProcessImageNameW, i.e. always
