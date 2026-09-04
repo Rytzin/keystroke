@@ -47,6 +47,7 @@ export function wheelScript(tabNames: readonly string[]): string {
           panel.style.display = panel.getAttribute('data-tab') === activeName ? 'flex' : 'none';
         });
         updateTuck();
+        onTabChange();
       }
 
       function updateTuck() {
@@ -68,6 +69,26 @@ export function wheelScript(tabNames: readonly string[]): string {
           spinning = false;
         }, 700);
       }
+
+      // Jumps straight to a tab with no spin animation, for restoring the
+      // view a reload landed on. Unlike spin(), everything happens
+      // synchronously (no setTimeout stagger) so exactly one panel is ever
+      // visible. The .wheel-instant class (defined in page.ts, outside the
+      // prefers-reduced-motion media query so it always wins) suspends the
+      // transform/opacity transitions that make spin() animate; the
+      // offsetWidth read forces layout before the class comes back off, so
+      // the browser can't coalesce the change and animate it anyway.
+      setActiveTab = function (name) {
+        var index = TAB_NAMES.indexOf(name);
+        if (index < 0) return;
+        rotation = -index * STEP;
+        wheel.classList.add('wheel-instant');
+        wheel.style.setProperty('--wheel-rotation', rotation + 'deg');
+        updateOpacities();
+        updatePanels();
+        void wheel.offsetWidth;
+        wheel.classList.remove('wheel-instant');
+      };
 
       updateOpacities();
       updatePanels();
@@ -121,12 +142,20 @@ export function chartControlsScript(topNOptions: readonly number[]): string {
         'characters-no-space',
       ];
       var scenes = {};
-      datasets.forEach(function (dataset) {
-        ${JSON.stringify(topNOptions)}.forEach(function (n) {
-          var key = dataset + '-' + n;
-          scenes[key] = document.querySelector('[data-scene="' + key + '"]');
+      // Re-queries every scene element fresh — called once at load, and again
+      // by reloadInsightsScenes below whenever RANGE_CONTROL_SCRIPT's range
+      // swap replaces the Insights panel's <g class="chart-scenes"> with a
+      // freshly fetched set, since the elements cached here would otherwise
+      // point at DOM nodes the swap just discarded.
+      function refreshScenes() {
+        datasets.forEach(function (dataset) {
+          ${JSON.stringify(topNOptions)}.forEach(function (n) {
+            var key = dataset + '-' + n;
+            scenes[key] = document.querySelector('[data-scene="' + key + '"]');
+          });
         });
-      });
+      }
+      refreshScenes();
 
       // The two word filters are independent, so the dataset id is built from
       // both, in the same order page.ts names the pre-rendered scenes.
@@ -147,11 +176,18 @@ export function chartControlsScript(topNOptions: readonly number[]): string {
 
       function render() {
         clearBarReadouts();
-        resetChartZoom();
+        // Display is switched before the zoom reset (not after): resetChartZoom
+        // measures "the active scene" by querying which one is currently
+        // display:block, so it has to see the new selection already applied —
+        // otherwise, right after a range swap, it would still find whichever
+        // scene the server happened to mark visibleByDefault in the freshly
+        // fetched markup, not the one the current mode/topN/filter selection
+        // actually calls for.
         var active = activeSceneKey();
         Object.keys(scenes).forEach(function (key) {
           scenes[key].style.display = key === active ? 'block' : 'none';
         });
+        resetChartZoom();
       }
 
       modeButtons.forEach(function (button) {
@@ -177,6 +213,11 @@ export function chartControlsScript(topNOptions: readonly number[]): string {
       hideSpaceCheckbox.addEventListener('change', render);
       hideStopwordsCheckbox.addEventListener('change', render);
       hideSinglesCheckbox.addEventListener('change', render);
+
+      reloadInsightsScenes = function () {
+        refreshScenes();
+        render();
+      };
     })();`;
 }
 
@@ -859,13 +900,32 @@ export const PROGRAM_LIST_SCRIPT = `
         clearActive();
       });
 
+      // Rows carry both ranks from the server, so switching modes is a reseat
+      // of existing nodes — no re-render, no refetch. Moving the real nodes
+      // (rather than CSS \`order\`) keeps Tab and screen-reader order matching
+      // what is on screen.
+      function applySort(mode) {
+        var attr = mode === 'recent' ? 'data-order-recent' : 'data-order-used';
+        var rows = Array.prototype.slice.call(list.querySelectorAll('.program-row'));
+        rows.sort(function (a, b) {
+          return parseInt(a.getAttribute(attr), 10) - parseInt(b.getAttribute(attr), 10);
+        });
+        // appendChild moves an existing node, so one pass through a fragment
+        // reseats the whole list in a single reflow.
+        var fragment = document.createDocumentFragment();
+        rows.forEach(function (row) { fragment.appendChild(row); });
+        list.appendChild(fragment);
+      }
+
       if (controls) {
         sortButtons.forEach(function (button) {
           button.addEventListener('click', function () {
-            list.setAttribute('data-sort', button.getAttribute('data-sort-button'));
+            var mode = button.getAttribute('data-sort-button');
+            list.setAttribute('data-sort', mode);
             sortButtons.forEach(function (b) {
               b.classList.toggle('active', b === button);
             });
+            applySort(mode);
             list.scrollTop = 0;
           });
         });
@@ -890,5 +950,353 @@ export const SESSION_LIST_SCRIPT = `
 
         checkbox.addEventListener('change', render);
         render();
+      });
+    })();`;
+
+// The date-range control (presets + custom from/to) plus the view-state
+// layer that survives the full page reload a range change causes: it
+// restores the wheel tab and every filter/sort toggle from the URL on load,
+// and keeps the URL in sync with them afterwards so picking a new range (or
+// a preset button, or a bookmark/share of the current URL) carries the rest
+// of the view forward instead of resetting it. Deliberately does NOT cover
+// the per-file "hide empty windows" checkboxes on the Sessions tab (no
+// stable key ties one to a URL param, and a range change usually changes
+// which files are even on the page) or any zoom/pan state (no accessor
+// exists, and render() resets zoom by design wherever it's called below).
+//
+// Emitted last in the <script> block, which is load-bearing twice over: it
+// runs after wheelScript, so setActiveTab already exists; and after every
+// other IIFE, so clearBarReadouts/resetChartZoom are the real functions by
+// the time chartControlsScript's render() (reached via a restored button
+// click) calls them.
+export const RANGE_CONTROL_SCRIPT = `
+    (function () {
+      var FLAG_SELECTORS = {
+        space: '.hide-space-checkbox',
+        stop: '.hide-stopwords-checkbox',
+        one: '.hide-singles-checkbox',
+        gstop: '.hide-graph-stopwords-checkbox',
+        gone: '.hide-graph-singles-checkbox',
+        sone: '.hide-struggle-singles-checkbox',
+      };
+      var FLAG_KEYS = Object.keys(FLAG_SELECTORS);
+      var FLAG_GROUP = {
+        space: 'insights', stop: 'insights', one: 'insights',
+        gstop: 'graph', gone: 'graph',
+        sone: 'struggle',
+      };
+
+      // Read once, before restoreViewState() below can change any of them —
+      // "default" is whatever the server actually rendered as the starting
+      // state, not a literal repeated from page.ts. A control that isn't on
+      // the page (e.g. .program-list in its empty state) defaults to null
+      // and simply never contributes a param.
+      var firstPanel = document.querySelector('.tab-panel');
+      var DEFAULT_TAB = firstPanel ? firstPanel.getAttribute('data-tab') : null;
+      var chartControlsEl = document.querySelector('.chart-controls');
+      var DEFAULT_MODE = chartControlsEl ? chartControlsEl.getAttribute('data-mode') : null;
+      var DEFAULT_TOPN = chartControlsEl ? chartControlsEl.getAttribute('data-topn') : null;
+      var programListEl = document.querySelector('.program-list');
+      var DEFAULT_SORT = programListEl ? programListEl.getAttribute('data-sort') : null;
+
+      // ---- serialize the page's current view state into a compact param set ----
+      function currentStateParams() {
+        var params = new URLSearchParams();
+
+        var activePanel = document.querySelector('.tab-panel:not([style*="display: none"])');
+        var activeTab = activePanel ? activePanel.getAttribute('data-tab') : null;
+        if (activeTab && activeTab !== DEFAULT_TAB) {
+          params.set('tab', activeTab);
+        }
+
+        if (chartControlsEl) {
+          var mode = chartControlsEl.getAttribute('data-mode');
+          if (mode && mode !== DEFAULT_MODE) params.set('mode', mode);
+          var topn = chartControlsEl.getAttribute('data-topn');
+          if (topn && topn !== DEFAULT_TOPN) params.set('n', topn);
+        }
+
+        if (programListEl) {
+          var sort = programListEl.getAttribute('data-sort');
+          if (sort && sort !== DEFAULT_SORT) params.set('sort', sort);
+        }
+
+        var flags = FLAG_KEYS.filter(function (key) {
+          var el = document.querySelector(FLAG_SELECTORS[key]);
+          return el && el.checked;
+        });
+        if (flags.length > 0) params.set('f', flags.join(','));
+
+        return params;
+      }
+
+      // Merges from/to onto an existing param set — used both when
+      // navigating to a new range (from/to change, everything else carries
+      // forward) and when writing the current state back mid-session
+      // (from/to carry forward, everything else changes).
+      function withDateRange(params, from, to) {
+        var next = new URLSearchParams(params.toString());
+        if (from) { next.set('from', from); } else { next.delete('from'); }
+        if (to) { next.set('to', to); } else { next.delete('to'); }
+        return next;
+      }
+
+      function navigate(params) {
+        var query = params.toString();
+        location.assign(query ? '/?' + query : '/');
+      }
+
+      // Bumped on every range pick; a fetch response only gets applied if it's
+      // still the most recent one requested, so a fast second pick discards
+      // the first response instead of racing it into the DOM.
+      var rangeRequestSeq = 0;
+
+      // ---- date-preset math: computed here, not on the server, because
+      // buildDashboardHtml must stay a pure function of its explicit
+      // from/to inputs — embedding the viewer's current date into a
+      // server-rendered page would make repeat renders of an unchanged
+      // directory stop being byte-identical. ----
+      function pad(n) { return n < 10 ? '0' + n : String(n); }
+      function toDay(date) {
+        return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+      }
+      function presetRange(id) {
+        var now = new Date();
+        if (id === 'all') return { from: '', to: '' };
+        if (id === 'today') {
+          var day = toDay(now);
+          return { from: day, to: day };
+        }
+        if (id === '7d') {
+          var start7 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+          return { from: toDay(start7), to: toDay(now) };
+        }
+        if (id === '30d') {
+          var start30 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
+          return { from: toDay(start30), to: toDay(now) };
+        }
+        if (id === 'month') {
+          var monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+          return { from: toDay(monthStart), to: toDay(now) };
+        }
+        return null;
+      }
+
+      // ---- the control itself: presets + custom from/to inputs ----
+      var rangeControl = document.querySelector('[data-range-control]');
+      if (rangeControl) {
+        var presetButtons = Array.prototype.slice.call(rangeControl.querySelectorAll('[data-preset]'));
+        var fromInput = rangeControl.querySelector('.range-from-input');
+        var toInput = rangeControl.querySelector('.range-to-input');
+        var insightsPanel = document.querySelector('.tab-panel[data-tab="Insights"]');
+
+        // Marks whichever preset (if any) matches the given from/to — a plain
+        // string compare against what that preset computes right now, so
+        // "Today" still reads active after a reload later the same day, and
+        // stops matching the moment it wouldn't. Called both at load (against
+        // whatever range the server actually rendered) and after every swap
+        // (against the range just applied).
+        function markActivePreset(from, to) {
+          presetButtons.forEach(function (button) {
+            var preset = presetRange(button.getAttribute('data-preset'));
+            button.classList.toggle('active', !!preset && preset.from === from && preset.to === to);
+          });
+        }
+
+        // Swaps in a new range without a page navigation: pushes the URL (so
+        // Back/Forward and bookmarking still work), fetches just the Insights
+        // panel's own markup from /insights, and replaces the two containers
+        // page.ts renders for exactly this purpose — <div data-range-notice>
+        // and <g class="chart-scenes"> — leaving the Sessions/Graph/Programs
+        // DOM, scroll position and open tab completely untouched.
+        //
+        // pushHistory is false when called from the popstate handler below,
+        // since the browser has already moved the URL there itself.
+        function applyRange(from, to, pushHistory) {
+          var mine = ++rangeRequestSeq;
+          var target = withDateRange(currentStateParams(), from, to);
+          if (pushHistory) {
+            var query = target.toString();
+            history.pushState(null, '', query ? location.pathname + '?' + query : location.pathname);
+          }
+          if (insightsPanel) insightsPanel.setAttribute('aria-busy', 'true');
+
+          var fetchParams = new URLSearchParams();
+          if (from) fetchParams.set('from', from);
+          if (to) fetchParams.set('to', to);
+          var fetchQuery = fetchParams.toString();
+
+          fetch('/insights' + (fetchQuery ? '?' + fetchQuery : ''))
+            .then(function (response) {
+              if (!response.ok) throw new Error('insights fetch failed: ' + response.status);
+              return response.json();
+            })
+            .then(function (payload) {
+              // A newer pick already superseded this response — applying it
+              // now would flash the DOM back to a stale range.
+              if (mine !== rangeRequestSeq) return;
+
+              var scenesGroup = document.querySelector('.chart-scenes');
+              if (scenesGroup) scenesGroup.innerHTML = payload.scenes;
+              var noticeEl = document.querySelector('[data-range-notice]');
+              if (noticeEl) noticeEl.innerHTML = payload.emptyNotice;
+
+              rangeControl.setAttribute('data-from', from);
+              rangeControl.setAttribute('data-to', to);
+              if (fromInput) fromInput.value = from;
+              if (toInput) toInput.value = to;
+              markActivePreset(from, to);
+
+              // Re-queries the swapped-in scene elements and re-applies the
+              // current mode/topN/filter selection to them — the freshly
+              // fetched markup only knows the server's own defaults, not
+              // whatever the user had selected before picking this range.
+              reloadInsightsScenes();
+
+              if (insightsPanel) insightsPanel.removeAttribute('aria-busy');
+            })
+            .catch(function () {
+              if (mine !== rangeRequestSeq) return;
+              // Degrade to a full reload rather than leaving the panel stuck
+              // mid-swap — matches the pre-swap behavior exactly.
+              navigate(target);
+            });
+        }
+
+        presetButtons.forEach(function (button) {
+          button.addEventListener('click', function () {
+            var preset = presetRange(button.getAttribute('data-preset'));
+            if (!preset) return;
+            applyRange(preset.from, preset.to, true);
+          });
+        });
+
+        function applyRangeFromInputs() {
+          applyRange(fromInput.value, toInput.value, true);
+        }
+        if (fromInput) fromInput.addEventListener('change', applyRangeFromInputs);
+        if (toInput) toInput.addEventListener('change', applyRangeFromInputs);
+
+        markActivePreset(rangeControl.getAttribute('data-from') || '', rangeControl.getAttribute('data-to') || '');
+
+        // ---- the empty-range notice's reset button ----
+        // Delegated (not a direct listener) because applyRange replaces
+        // [data-range-notice]'s innerHTML — including this button — on every
+        // swap, so any listener bound directly to it would go stale the
+        // first time a range actually got reset.
+        document.addEventListener('click', function (event) {
+          if (event.target.closest('.range-reset')) {
+            applyRange('', '', true);
+          }
+        });
+
+        // ---- Back/Forward across a range change ----
+        window.addEventListener('popstate', function () {
+          var params = new URLSearchParams(location.search);
+          applyRange(params.get('from') || '', params.get('to') || '', false);
+        });
+      }
+
+      // ---- restore tab + filter/sort state from the URL on load ----
+      function restoreViewState() {
+        var params = new URLSearchParams(location.search);
+
+        var tab = params.get('tab');
+        if (tab) setActiveTab(tab);
+
+        var wantedFlags = (params.get('f') || '').split(',').filter(Boolean);
+        var changedByGroup = { insights: false, graph: false, struggle: false };
+        FLAG_KEYS.forEach(function (key) {
+          var el = document.querySelector(FLAG_SELECTORS[key]);
+          if (!el) return;
+          var want = wantedFlags.indexOf(key) >= 0;
+          if (el.checked !== want) {
+            el.checked = want;
+            changedByGroup[FLAG_GROUP[key]] = true;
+          }
+        });
+
+        // Buttons are clicked (not just tagged), so their own click handler
+        // runs and does its own render() — that render() picks up whatever
+        // checkbox state was just set silently above, so at most one
+        // render happens per panel instead of one per restored control.
+        var mode = params.get('mode');
+        var n = params.get('n');
+        var insightsRenderedByButton = false;
+        if (mode) {
+          var modeButton = document.querySelector('[data-mode-button="' + mode + '"]');
+          if (modeButton && !modeButton.classList.contains('active')) {
+            modeButton.click();
+            insightsRenderedByButton = true;
+          }
+        }
+        if (n) {
+          var topnButton = document.querySelector('[data-topn-button="' + n + '"]');
+          if (topnButton && !topnButton.classList.contains('active')) {
+            topnButton.click();
+            insightsRenderedByButton = true;
+          }
+        }
+        // Only reached when a checkbox changed but no button click already
+        // covered it — one redundant render is harmless, since render() is
+        // idempotent and reads all filter state fresh regardless of which
+        // control's event triggered it.
+        if (!insightsRenderedByButton && changedByGroup.insights) {
+          var anyInsightsCheckbox = document.querySelector(FLAG_SELECTORS.space);
+          if (anyInsightsCheckbox) anyInsightsCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (changedByGroup.graph) {
+          var anyGraphCheckbox = document.querySelector(FLAG_SELECTORS.gstop);
+          if (anyGraphCheckbox) anyGraphCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (changedByGroup.struggle) {
+          var struggleCheckbox = document.querySelector(FLAG_SELECTORS.sone);
+          if (struggleCheckbox) struggleCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        var sort = params.get('sort');
+        if (sort) {
+          var sortButton = document.querySelector('[data-sort-button="' + sort + '"]');
+          if (sortButton && !sortButton.classList.contains('active')) {
+            sortButton.click();
+          }
+        }
+      }
+
+      if (location.search) {
+        try {
+          restoreViewState();
+        } catch (err) {
+          // A restore failure must never block the writer below from
+          // registering — otherwise one bad/edited URL param would silently
+          // stop every future interaction from updating the URL too.
+        }
+      }
+
+      // ---- keep the URL in sync with future interactions ----
+      function writeState() {
+        var current = new URLSearchParams(location.search);
+        var next = withDateRange(currentStateParams(), current.get('from') || '', current.get('to') || '');
+        var query = next.toString();
+        var target = query ? location.pathname + '?' + query : location.pathname;
+        if (target !== location.pathname + location.search) {
+          history.replaceState(null, '', target);
+        }
+      }
+
+      // Registered only after the restore above has finished, so neither
+      // wheelScript's own initial updatePanels() call nor restoreViewState's
+      // setActiveTab()/button clicks write a URL before there is anything
+      // real to record.
+      onTabChange = writeState;
+      document.addEventListener('click', function (event) {
+        if (event.target.closest('[data-mode-button], [data-topn-button], [data-sort-button]')) {
+          writeState();
+        }
+      });
+      document.addEventListener('change', function (event) {
+        if (event.target.matches(Object.keys(FLAG_SELECTORS).map(function (k) { return FLAG_SELECTORS[k]; }).join(', '))) {
+          writeState();
+        }
       });
     })();`;

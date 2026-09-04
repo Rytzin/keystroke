@@ -11,6 +11,7 @@ import {
   type AggregateSummary,
 } from '../viewer/aggregateViewer';
 import { STOP_WORDS } from '../viewer/stopWords';
+import { parseDateRange } from '../viewer/dateRange';
 
 function writeSessionFile(dir: string, name: string, startEpochMs: number, events: KeyEventRecord[]): string {
   const filePath = join(dir, name);
@@ -838,6 +839,65 @@ test('struggleWordsNoSingleLetters drops single-letter words without rescoring t
     // list, rather than being renormalized to 100 as the new worst word.
     assert.equal(summary.struggleWordsNoSingleLetters[0].score, hiScore);
     assert.notEqual(hiScore, 100);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildAggregateSummary with a range option counts a whole session toward its startEpochMs, dropping sessions outside it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-range-test-'));
+  try {
+    const down = (keycode: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs: 100,
+    });
+
+    const jan1 = new Date(2026, 0, 1).getTime();
+    const jan2 = new Date(2026, 0, 2).getTime();
+    const jan3 = new Date(2026, 0, 3, 23, 50).getTime();
+
+    const file1 = writeSessionFile(dir, '20260101T000000.klog', jan1, [down(0x001e)]);
+    const file2 = writeSessionFile(dir, '20260102T000000.klog', jan2, [down(0x0030)]);
+    // Starts late on the 3rd — still counts entirely toward the 3rd, even
+    // though most of any real typing here would land after midnight.
+    const file3 = writeSessionFile(dir, '20260103T235000.klog', jan3, [down(0x001e)]);
+
+    const range = parseDateRange(new URLSearchParams('from=2026-01-02&to=2026-01-02'));
+    const summary = buildAggregateSummary([file1, file2, file3], { range });
+
+    assert.equal(summary.sessionCount, 1);
+    assert.equal(summary.earliestStartMs, jan2);
+    assert.equal(summary.latestStartMs, jan2);
+    assert.equal(summary.totalKeyPresses, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildAggregateSummary defaults to All time when no range option is given', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-agg-alltime-test-'));
+  try {
+    const down = (keycode: number): KeyEventRecord => ({
+      eventType: 'down',
+      isRepeat: false,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      keycode,
+      deltaMs: 100,
+    });
+    const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [down(0x001e)]);
+    const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [down(0x0030)]);
+
+    const summary = buildAggregateSummary([file1, file2]);
+    assert.equal(summary.sessionCount, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

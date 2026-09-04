@@ -37,6 +37,7 @@ import { resolveProgramIcons, iconCacheDir } from '../viewer/programIcon';
 import { computeGraphLayout } from '../web/graphLayout';
 import { chartZoomScript } from '../web/pageScript';
 import { buildDashboardHtml, resetDashboardMemo } from '../web/server';
+import { parseDateRange } from '../viewer/dateRange';
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -623,6 +624,50 @@ test('INVARIANT: a cached build equals an uncached build across every summary fi
 
   assert.deepEqual(coldCache, uncached);
   assert.deepEqual(warmCache, uncached);
+});
+
+// INVARIANT. The date-range filter is applied once, inside mergeContributions
+// — it must never reach loadCachedContributions or the per-file cache it
+// persists, or switching ranges would need a CACHE_VERSION bump and every
+// user would pay a full recompute on upgrade. This also underpins the
+// dashboard server's two-merge pattern (one all-time, one range-scoped for
+// Insights, both over the same loadCachedContributions() call) — neither
+// merge can taint what's on disk for the other. The probe: build under a
+// narrow range that excludes one of the two realistic sessions, then confirm
+// the cache file on disk still holds an entry for BOTH files regardless.
+test('INVARIANT: a date range filters the merged summary but never the per-file cache', () => {
+  const dir = tempDir();
+  writeRealisticSessions(dir);
+
+  // Both fixture sessions carry a startEpochMs of 1_000/2_000 (1970-01-01,
+  // near-UTC midnight), so a range naming a day decades later excludes both
+  // — unambiguous proof the filter reached the merged summary.
+  const range = parseDateRange(new URLSearchParams('from=2030-01-01&to=2030-01-01'));
+  const filtered = buildCachedAggregateSummary(dir, { range });
+  assert.equal(filtered.sessionCount, 0);
+
+  const cache = loadCacheFile(defaultCachePath(dir));
+  assert.deepEqual(Object.keys(cache.files).sort(), ['20260101T000000.klog', '20260102T000000.klog']);
+});
+
+// INVARIANT. Same determinism guarantee as buildDashboardHtml is
+// deterministic for unchanged session files above, but exercised with an
+// explicit range — the LRU memo keying on range must not introduce any
+// wall-clock dependence of its own.
+test('INVARIANT: buildDashboardHtml is deterministic for an explicit range, and the memo distinguishes ranges', () => {
+  const dir = tempDir();
+  writeRealisticSessions(dir);
+  const range = parseDateRange(new URLSearchParams('from=2026-01-01&to=2026-01-01'));
+
+  const first = buildDashboardHtml(dir, range);
+  const second = buildDashboardHtml(dir, range);
+  assert.equal(first, second);
+
+  const allTime = buildDashboardHtml(dir);
+  assert.notEqual(first, allTime);
+  // And the range-scoped entry must still be the one served on a third call,
+  // proving the LRU didn't confuse the two keys.
+  assert.equal(buildDashboardHtml(dir, range), first);
 });
 
 // ---------------------------------------------------------------------------

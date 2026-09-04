@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderDashboardPage, SPAN_BUDGET, type DashboardData, type DatasetTotals } from '../web/page';
+import { PROGRAM_LIST_SCRIPT } from '../web/pageScript';
 import { ACTIVITY_BUCKETS, type ContextSpan, type ReadableSessionFile, type SessionFile } from '../viewer/sessionTimeline';
 
 const ZERO_TOTALS: DatasetTotals = { total: 0, distinct: 0 };
@@ -283,7 +284,7 @@ test('renderDashboardPage renders the Programs tab as a scrollable list, one row
   assert.match(programsPanel, />discord</);
 });
 
-test('renderDashboardPage carries both a most-used and a recently-used order on every program row via CSS custom properties', () => {
+test('renderDashboardPage carries both a most-used and a recently-used order on every program row via data attributes', () => {
   const html = renderDashboardPage(
     dashboardData({
       byProgram: [
@@ -300,12 +301,34 @@ test('renderDashboardPage carries both a most-used and a recently-used order on 
   const rowFor = (name: string): string =>
     programsPanel.match(new RegExp(`<li class="program-row"[^>]*data-name="${name}"[^>]*>`))?.[0] ?? '';
 
-  assert.match(rowFor('chrome'), /--order-used: 1/);
-  assert.match(rowFor('chrome'), /--order-recent: 3/);
-  assert.match(rowFor('code'), /--order-used: 2/);
-  assert.match(rowFor('code'), /--order-recent: 2/);
-  assert.match(rowFor('discord'), /--order-used: 3/);
-  assert.match(rowFor('discord'), /--order-recent: 1/);
+  assert.match(rowFor('chrome'), /data-order-used="1"/);
+  assert.match(rowFor('chrome'), /data-order-recent="3"/);
+  assert.match(rowFor('code'), /data-order-used="2"/);
+  assert.match(rowFor('code'), /data-order-recent="2"/);
+  assert.match(rowFor('discord'), /data-order-used="3"/);
+  assert.match(rowFor('discord'), /data-order-recent="1"/);
+});
+
+test('the Programs sort toggle script reorders by the same data attributes the rows carry, not CSS order', () => {
+  // Regression guard: --order-used/--order-recent custom properties used to
+  // be stamped on each row for a CSS `order` rule that silently did nothing
+  // because .program-list was never a flex container, so "Recently used"
+  // never actually reordered anything. The markup and its consumer must
+  // agree on the same data-order-* attribute names, and no rule should be
+  // relying on CSS `order` again.
+  const html = renderDashboardPage(
+    dashboardData({
+      byProgram: [{ process: 'chrome', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 1000 }],
+    }),
+  );
+  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+
+  assert.match(programsPanel, /data-order-used="/);
+  assert.match(programsPanel, /data-order-recent="/);
+  assert.doesNotMatch(html, /var\(--order-/);
+
+  assert.match(PROGRAM_LIST_SCRIPT, /data-order-recent/);
+  assert.match(PROGRAM_LIST_SCRIPT, /data-order-used/);
 });
 
 test('renderDashboardPage renders a Most used / Recently used sort toggle on the Programs tab, defaulting to Most used', () => {
@@ -988,4 +1011,96 @@ test('the Sessions tab keeps the file name in the header, not below the expanded
   const panel = sessionsPanel([sessionFile({ spans: [span(), span()] })]);
   const head = panel.match(/<summary class="session-head">[\s\S]*?<\/summary>/)?.[0] ?? '';
   assert.match(head, /2026-08-30T090000000\.klog/);
+});
+
+// ---------------------------------------------------------------------------
+// Date-range control
+// ---------------------------------------------------------------------------
+
+test('renderDashboardPage renders no range control when range is absent (existing tests/callers)', () => {
+  const html = renderDashboardPage(dashboardData({}));
+  // RANGE_CONTROL_SCRIPT (its selector text, not markup) is always emitted,
+  // so the assertion is on the markup element specifically, not the bare
+  // string "data-range-control".
+  assert.doesNotMatch(html, /<div class="range-control"/);
+});
+
+test('renderDashboardPage renders the range presets and date inputs inside the Insights panel, with no preset carrying .active', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      range: { fromMs: null, toMs: null, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 2 },
+    }),
+  );
+  // The header row carries only the title now — the control moved into the
+  // Insights panel, so it's scoped to the one tab it actually affects.
+  const header = html.match(/<div class="header-row">[\s\S]*?<\/div>/)?.[0] ?? '';
+  assert.doesNotMatch(header, /data-range-control/);
+
+  const insightsStart = html.indexOf('data-tab="Insights"');
+  const insightsEnd = html.indexOf('data-tab="Struggle"');
+  const insightsPanel = html.slice(insightsStart, insightsEnd);
+  assert.match(insightsPanel, /data-preset="all">All time</);
+  assert.match(insightsPanel, /data-preset="today">Today</);
+  assert.match(insightsPanel, /data-preset="7d">Last 7 days</);
+  assert.match(insightsPanel, /data-preset="30d">Last 30 days</);
+  assert.match(insightsPanel, /data-preset="month">This month</);
+  assert.match(insightsPanel, /class="range-from-input"/);
+  assert.match(insightsPanel, /class="range-to-input"/);
+  // Only the client (which knows the viewer's current date) can tell which
+  // preset, if any, matches — the server never marks one active.
+  assert.doesNotMatch(insightsPanel, /class="segment active" data-preset/);
+});
+
+test('renderDashboardPage fills the date inputs from the selected range and bounds them by the full corpus', () => {
+  const fromMs = new Date(2026, 7, 30).getTime();
+  const toMs = new Date(2026, 8, 1).getTime();
+  const corpusFromMs = new Date(2026, 0, 1).getTime();
+  const corpusToMs = new Date(2026, 11, 31).getTime();
+  const html = renderDashboardPage(
+    dashboardData({
+      range: { fromMs, toMs, corpusFromMs, corpusToMs, sessionsInRange: 1 },
+    }),
+  );
+  assert.match(html, /class="range-from-input" value="2026-08-30" min="2026-01-01" max="2026-12-31"/);
+  assert.match(html, /class="range-to-input" value="2026-09-01" min="2026-01-01" max="2026-12-31"/);
+});
+
+test('renderDashboardPage shows an empty-range notice with a reset button only when a real range matched nothing', () => {
+  const empty = renderDashboardPage(
+    dashboardData({
+      range: { fromMs: 1000, toMs: 2000, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 0 },
+    }),
+  );
+  assert.match(empty, /class="range-empty-notice"/);
+  assert.match(empty, /class="range-reset">View all time<\/button>/);
+
+  // All time (both bounds open) is never "empty" in this sense, even with
+  // zero sessions in a fresh install — there's no narrower range to widen
+  // back out of.
+  const allTimeEmpty = renderDashboardPage(
+    dashboardData({
+      range: { fromMs: null, toMs: null, corpusFromMs: null, corpusToMs: null, sessionsInRange: 0 },
+    }),
+  );
+  assert.doesNotMatch(allTimeEmpty, /class="range-empty-notice"/);
+
+  const nonEmpty = renderDashboardPage(
+    dashboardData({
+      range: { fromMs: 1000, toMs: 2000, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 3 },
+    }),
+  );
+  assert.doesNotMatch(nonEmpty, /class="range-empty-notice"/);
+});
+
+test('renderDashboardPage wraps the Insights scenes and range notice in the containers the client-side range swap targets', () => {
+  const html = renderDashboardPage(
+    dashboardData({
+      range: { fromMs: 1000, toMs: 2000, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 0 },
+    }),
+  );
+  // The swap replaces innerHTML of these two containers with a fresh
+  // /insights response — if either stops existing or stops wrapping what it
+  // should, the swap has nothing stable to target.
+  assert.match(html, /<div data-range-notice>[\s\S]*?class="range-empty-notice"[\s\S]*?<\/div>/);
+  assert.match(html, /<g class="chart-scenes">[\s\S]*?data-scene="words-10"[\s\S]*?<\/g>/);
 });

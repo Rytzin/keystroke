@@ -4,9 +4,11 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from '../src/binaryFormat';
-import { buildAggregateSummary, MAP_METRICS } from '../viewer/aggregateViewer';
+import { buildAggregateSummary, mergeContributions, MAP_METRICS } from '../viewer/aggregateViewer';
+import { parseDateRange } from '../viewer/dateRange';
 import {
   buildCachedAggregateSummary,
+  loadCachedContributions,
   defaultCachePath,
   loadCacheFile,
   saveCacheFile,
@@ -377,4 +379,94 @@ test('the cached contribution shape has not changed, so CACHE_VERSION need not m
     'programKeyPresses',
     'programLastUsedMs',
   ]);
+});
+
+test('buildCachedAggregateSummary applies a range option, but still caches every file regardless of range', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-range-test-'));
+  try {
+    const { file2 } = writeTwoFiles(dir);
+    void file2;
+
+    const range = parseDateRange(new URLSearchParams('from=1970-01-01&to=1970-01-01'));
+    const summary = buildCachedAggregateSummary(dir, { range });
+
+    // Both files' startEpochMs (1000ms, 2000ms) fall on 1970-01-01, so the
+    // range here is deliberately wide enough to keep both — the point of this
+    // test is the cache-file assertion below, not the filtering itself
+    // (aggregateViewer.test.ts covers filtering directly).
+    assert.equal(summary.sessionCount, 2);
+
+    const cache = loadCacheFile(defaultCachePath(dir));
+    assert.equal(Object.keys(cache.files).length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildCachedAggregateSummary excludes a session outside the given range from the summary', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-range-test-'));
+  try {
+    writeTwoFiles(dir);
+
+    const range = parseDateRange(new URLSearchParams('from=1970-01-02&to=1970-01-02'));
+    const summary = buildCachedAggregateSummary(dir, { range });
+
+    assert.equal(summary.sessionCount, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('loadCachedContributions returns unfiltered per-file contributions that mergeContributions can merge directly', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-contrib-test-'));
+  try {
+    const { file1, file2 } = writeTwoFiles(dir);
+    const expected = buildAggregateSummary([file1, file2]);
+
+    const contributions = loadCachedContributions(dir);
+    assert.equal(contributions.length, 2);
+    assert.deepEqual(mergeContributions(contributions), expected);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('loadCachedContributions lets a caller merge the same contributions twice under different range options, without a second disk read', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-contrib-range-test-'));
+  try {
+    writeTwoFiles(dir);
+    const contributions = loadCachedContributions(dir);
+
+    const allTime = mergeContributions(contributions);
+    // Both fixture sessions carry a startEpochMs of 1000ms/2000ms (1970-01-01,
+    // near-UTC midnight), so a range naming a later day excludes both.
+    const range = parseDateRange(new URLSearchParams('from=1970-01-02&to=1970-01-02'));
+    const filtered = mergeContributions(contributions, { range });
+
+    assert.equal(allTime.sessionCount, 2);
+    assert.equal(filtered.sessionCount, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('loadCachedContributions returns an empty array for a directory with no session files', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-contrib-empty-test-'));
+  try {
+    assert.deepEqual(loadCachedContributions(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildCachedAggregateSummary still behaves identically now that it wraps loadCachedContributions + mergeContributions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-wrapper-test-'));
+  try {
+    const { file1, file2 } = writeTwoFiles(dir);
+    const expected = buildAggregateSummary([file1, file2], { topLimit: 5 });
+    const actual = buildCachedAggregateSummary(dir, { topLimit: 5 });
+    assert.deepEqual(actual, expected);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

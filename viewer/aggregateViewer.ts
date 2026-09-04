@@ -9,6 +9,7 @@ import { STOP_WORDS } from './stopWords';
 import { isSingleLetterWord, SINGLE_LETTER_WORDS, STOP_OR_SINGLE_LETTER_WORDS } from './wordFilters';
 import { topNEntries } from './topN';
 import { programDisplayName, programFoldKey } from './programName';
+import { ALL_TIME, isInRange, type DateRange } from './dateRange';
 
 export function listSessionFiles(dir: string): string[] {
   let names: string[];
@@ -88,6 +89,11 @@ function topNKeycodes(
 export interface BuildAggregateSummaryOptions {
   topLimit?: number;
   wordGraph?: WordGraphOptions;
+  // A session counts entirely toward its startEpochMs — there is no
+  // per-keystroke timestamp cheap enough to slice a session mid-file (see
+  // WordInstance's comment on why titles/timestamps aren't persisted per
+  // word). Defaults to All time.
+  range?: DateRange;
 }
 
 // Everything one session file contributes to the aggregate, before it's
@@ -255,10 +261,16 @@ export function computeFileContribution(filePath: string): FileContribution {
 }
 
 export function mergeContributions(
-  contributions: FileContribution[],
+  allContributions: FileContribution[],
   options: BuildAggregateSummaryOptions = {},
 ): AggregateSummary {
   const topLimit = options.topLimit ?? 10;
+  // A session counts entirely toward the date it started (see the range
+  // field's comment on BuildAggregateSummaryOptions), so filtering happens
+  // once here, before any of the merge below sees a contribution outside
+  // the range.
+  const range = options.range ?? ALL_TIME;
+  const contributions = allContributions.filter((contribution) => isInRange(contribution.startEpochMs, range));
   let earliestStartMs: number | null = null;
   let latestStartMs: number | null = null;
   let totalEvents = 0;

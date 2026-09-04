@@ -98,30 +98,21 @@ export function saveCacheFile(cachePath: string, data: CacheData): void {
   writeFileSync(cachePath, JSON.stringify(data));
 }
 
-// Builds the same AggregateSummary as buildAggregateSummary, but reuses a
-// disk-persisted per-file contribution keyed on the file's (size, mtimeMs).
-// Any append changes the size, so an actively-growing capture file invalidates
-// itself; a finished session never changes again and so is decoded exactly once
-// ever.
+// Loads every session file's contribution, reusing a disk-persisted per-file
+// entry keyed on the file's (size, mtimeMs). Any append changes the size, so
+// an actively-growing capture file invalidates itself; a finished session
+// never changes again and so is decoded exactly once ever. Returned
+// contributions are unfiltered — callers merge them (possibly more than once,
+// with different range options) via mergeContributions.
 //
 // Note the stat-then-read ordering below is deliberate. If the file grows
 // between the two, the entry is stored under the *smaller* pre-read size, so
 // the next build sees a mismatch and recomputes — the stale entry can never be
 // served. The failure direction is a wasted cache write, never wrong data.
-//
-// This is why AggregateSummary fields that are computed inside
-// mergeContributions (e.g. the totalWords/distinctWords family) never need a
-// cache version bump when added: mergeContributions always runs fresh on
-// every dashboard build, over whichever FileContributions came out of this
-// function — cached or freshly decoded. Only a field that needs to live
-// *inside* FileContribution/SerializedContribution requires a version bump.
-export function buildCachedAggregateSummary(
-  sessionsDir: string,
-  options: BuildAggregateSummaryOptions = {},
-): AggregateSummary {
+export function loadCachedContributions(sessionsDir: string): FileContribution[] {
   const files = listSessionFiles(sessionsDir);
   if (files.length === 0) {
-    return mergeContributions([], options);
+    return [];
   }
 
   const cachePath = defaultCachePath(sessionsDir);
@@ -165,5 +156,23 @@ export function buildCachedAggregateSummary(
     saveCacheFile(cachePath, { version: CACHE_VERSION, files: nextFiles });
   }
 
-  return mergeContributions(contributions, options);
+  return contributions;
+}
+
+// Builds the same AggregateSummary as buildAggregateSummary, but reuses
+// loadCachedContributions's disk-persisted per-file contributions instead of
+// decoding every session file on every render.
+//
+// This is why AggregateSummary fields that are computed inside
+// mergeContributions (e.g. the totalWords/distinctWords family) never need a
+// cache version bump when added: mergeContributions always runs fresh on
+// every dashboard build, over whichever FileContributions came out of
+// loadCachedContributions — cached or freshly decoded. Only a field that needs
+// to live *inside* FileContribution/SerializedContribution requires a version
+// bump.
+export function buildCachedAggregateSummary(
+  sessionsDir: string,
+  options: BuildAggregateSummaryOptions = {},
+): AggregateSummary {
+  return mergeContributions(loadCachedContributions(sessionsDir), options);
 }

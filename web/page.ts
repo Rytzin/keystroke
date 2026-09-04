@@ -4,6 +4,7 @@ import type { WordGraph } from '../viewer/wordGraph';
 import type { ProgramBreakdown } from '../viewer/aggregateViewer';
 import type { SessionFile, ReadableSessionFile } from '../viewer/sessionTimeline';
 import { programFoldKey } from '../viewer/programName';
+import { formatLocalDay, isAllTime } from '../viewer/dateRange';
 import { computeChartLayout, tickToY, DEFAULT_BAR_GAP_RATIO, DEFAULT_TICK_COUNT, type BarGeometry } from './chart';
 import { computeGraphLayout } from './graphLayout';
 import {
@@ -16,6 +17,7 @@ import {
   chartZoomScript,
   PROGRAM_LIST_SCRIPT,
   SESSION_LIST_SCRIPT,
+  RANGE_CONTROL_SCRIPT,
   type ChartGeometry,
 } from './pageScript';
 
@@ -95,9 +97,11 @@ function renderPlotClipDefs(clipId: string): string {
 }
 
 function renderInsightsPanel(data: DashboardData): string {
-  return `<svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
+  return `<div data-range-notice>${renderRangeEmptyNotice(data.range)}</div>
+    ${renderRangeControl(data.range)}
+    <svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
       ${renderPlotClipDefs(INSIGHTS_CLIP_ID)}
-      ${renderInsightsScenes(data)}
+      <g class="chart-scenes">${renderInsightsScenes(data)}</g>
     </svg>
     ${renderBarReadout('insights')}
     <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>
@@ -526,7 +530,28 @@ interface InsightsDatasetDescriptor {
   visibleByDefault: boolean;
 }
 
-function renderInsightsScenes(data: DashboardData): string {
+// The subset of DashboardData the Insights scenes actually read. DashboardData
+// satisfies this structurally, so the full-page render path (renderInsightsPanel
+// below) is untouched; the /insights route in server.ts builds one of these
+// directly, without a full DashboardData, since it never touches the other tabs.
+export interface InsightsScenesInput {
+  topWords: WordCount[];
+  topWordsNoStopWords: WordCount[];
+  topWordsNoSingleLetters: WordCount[];
+  topWordsNoStopWordsNoSingleLetters: WordCount[];
+  topCharacters: WordCount[];
+  topCharactersNoSpace: WordCount[];
+  totals: {
+    words: DatasetTotals;
+    wordsNoStopWords: DatasetTotals;
+    wordsNoSingleLetters: DatasetTotals;
+    wordsNoStopWordsNoSingleLetters: DatasetTotals;
+    characters: DatasetTotals;
+    charactersNoSpace: DatasetTotals;
+  };
+}
+
+export function renderInsightsScenes(data: InsightsScenesInput): string {
   const datasets: InsightsDatasetDescriptor[] = [
     { id: 'words', entries: data.topWords, totals: data.totals.words, unit: 'words', visibleByDefault: true },
     {
@@ -630,7 +655,8 @@ function renderProgramRow(program: ProgramBreakdown, rank: number, distinct: num
   const topWordsText = program.topWords.map((w) => w.word).join(', ');
   const name = escapeXml(program.process);
   return `
-    <li class="program-row" tabindex="0" style="--order-used: ${orderUsed}; --order-recent: ${orderRecent}"
+    <li class="program-row" tabindex="0"
+        data-order-used="${orderUsed}" data-order-recent="${orderRecent}"
         data-name="${name}" data-count="${program.keyPresses}" data-rank="${rank}" data-distinct="${distinct}"
         data-words="${program.words}" data-top-words="${escapeXml(topWordsText)}">
       ${renderProgramIcon(program, icon)}
@@ -648,8 +674,9 @@ function renderProgramList(programs: ProgramBreakdown[], icons: Map<string, stri
   const distinct = programs.length;
   const totalKeyPresses = programs.reduce((sum, p) => sum + p.keyPresses, 0);
   // programs is already sorted by keyPresses desc (mergeContributions);
-  // recency order is computed here, once, so re-sorting on the client is
-  // pure CSS (`order`) instead of re-rendering the list.
+  // recency order is computed here, once, and stamped onto each row as a
+  // data attribute, so switching modes on the client is a reseat of
+  // existing nodes — never a re-render or refetch.
   const recentOrder = new Map(
     [...programs]
       .sort((a, b) => b.lastUsedMs - a.lastUsedMs)
@@ -724,19 +751,42 @@ function renderGraphNodes(layout: ReturnType<typeof computeGraphLayout>): string
     .join('');
 }
 
+// computeGraphLayout is a deterministic force simulation (no Math.random, no
+// clock — see graphLayout.ts), so the same WordGraph object always produces
+// the same markup. Struggle/Programs/Graph are range-independent (see
+// server.ts's DashboardBase), so across a range switch the four WordGraph
+// objects keep their identity and this memo turns ~253ms of layout work into
+// a WeakMap lookup. Keyed on the graph object itself: a new merge naturally
+// produces a new key, so this can never serve stale markup for changed data.
+const graphSvgCache = new WeakMap<WordGraph, Map<string, string>>();
+
 function renderGraphSvg(sceneId: string, graph: WordGraph, visibleByDefault: boolean): string {
-  const display = visibleByDefault ? 'block' : 'none';
-  if (graph.nodes.length === 0) {
-    return `<p class="coming-soon" data-graph-scene="${sceneId}" style="display: ${display}">Not enough word data yet &mdash; keep typing and words used together will show up here.</p>`;
+  const cacheKey = `${sceneId}|${visibleByDefault}`;
+  let cached = graphSvgCache.get(graph);
+  const hit = cached?.get(cacheKey);
+  if (hit !== undefined) {
+    return hit;
   }
-  const layout = computeGraphLayout(graph.nodes, graph.edges, { width: GRAPH_WIDTH, height: GRAPH_HEIGHT });
-  return `
+  const display = visibleByDefault ? 'block' : 'none';
+  let html: string;
+  if (graph.nodes.length === 0) {
+    html = `<p class="coming-soon" data-graph-scene="${sceneId}" style="display: ${display}">Not enough word data yet &mdash; keep typing and words used together will show up here.</p>`;
+  } else {
+    const layout = computeGraphLayout(graph.nodes, graph.edges, { width: GRAPH_WIDTH, height: GRAPH_HEIGHT });
+    html = `
     <svg class="graph-svg" data-graph-scene="${sceneId}" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" style="display: ${display}">
       <g class="graph-viewport">
         ${renderGraphEdges(layout)}
         ${renderGraphNodes(layout)}
       </g>
     </svg>`;
+  }
+  if (!cached) {
+    cached = new Map();
+    graphSvgCache.set(graph, cached);
+  }
+  cached.set(cacheKey, html);
+  return html;
 }
 
 // One pre-laid-out scene per combination of the two filters. Each is its own
@@ -815,6 +865,19 @@ function renderBarReadout(kind: 'insights' | 'struggle'): string {
     </div>`;
 }
 
+// The selected date range, plus enough about the full corpus and the
+// filtered result to render the control and its empty state. fromMs/toMs
+// mirror DateRange (null = open); corpusFromMs/corpusToMs bound what the date
+// inputs let you pick and are null only when there are no readable sessions
+// at all.
+export interface RangeInfo {
+  fromMs: number | null;
+  toMs: number | null;
+  corpusFromMs: number | null;
+  corpusToMs: number | null;
+  sessionsInRange: number;
+}
+
 export interface DashboardData {
   topWords: WordCount[];
   topWordsNoStopWords: WordCount[];
@@ -836,6 +899,9 @@ export interface DashboardData {
   // Program name (folded, see programFoldKey) -> PNG data URI. Absent entries
   // simply render the fallback tile — icons are decoration, never required.
   programIcons?: Map<string, string>;
+  // Absent only in tests that don't care about it — the server always
+  // supplies one, All time included.
+  range?: RangeInfo;
   totals: {
     words: DatasetTotals;
     wordsNoStopWords: DatasetTotals;
@@ -844,6 +910,65 @@ export interface DashboardData {
     characters: DatasetTotals;
     charactersNoSpace: DatasetTotals;
   };
+}
+
+// The presets shown as buttons. Each maps to a concrete from/to computed
+// client-side from the viewer's local clock — never rendered here, since
+// buildDashboardHtml must stay a pure function of its explicit inputs (no
+// Date.now() may reach the server-rendered HTML, or repeat renders of an
+// unchanged directory would stop being byte-identical). RANGE_CONTROL_SCRIPT
+// carries the matching preset logic and is the only thing that computes them.
+const RANGE_PRESETS: Array<{ id: string; label: string }> = [
+  { id: 'all', label: 'All time' },
+  { id: 'today', label: 'Today' },
+  { id: '7d', label: 'Last 7 days' },
+  { id: '30d', label: 'Last 30 days' },
+  { id: 'month', label: 'This month' },
+];
+
+// No preset carries `.active` here for the same reason none is computed here:
+// only the client knows which preset (if any) the current from/to matches.
+function renderRangeControl(range: RangeInfo | undefined): string {
+  if (!range) {
+    return '';
+  }
+  const fromValue = range.fromMs !== null ? formatLocalDay(range.fromMs) : '';
+  const toValue = range.toMs !== null ? formatLocalDay(range.toMs) : '';
+  const minValue = range.corpusFromMs !== null ? formatLocalDay(range.corpusFromMs) : '';
+  const maxValue = range.corpusToMs !== null ? formatLocalDay(range.corpusToMs) : '';
+  return `
+    <div class="range-control" data-range-control data-from="${fromValue}" data-to="${toValue}">
+      <div class="segmented" role="group" aria-label="Date range preset">
+        ${RANGE_PRESETS.map(
+          (preset) => `<button type="button" class="segment" data-preset="${preset.id}">${preset.label}</button>`,
+        ).join('')}
+      </div>
+      <div class="range-inputs">
+        <label class="range-input-label">From
+          <input type="date" class="range-from-input" value="${fromValue}" min="${minValue}" max="${maxValue}" />
+        </label>
+        <label class="range-input-label">To
+          <input type="date" class="range-to-input" value="${toValue}" min="${minValue}" max="${maxValue}" />
+        </label>
+      </div>
+    </div>`;
+}
+
+// A range that matched nothing still renders Insights (its empty axes
+// predate this feature), but a plain empty chart with no explanation would
+// read as broken rather than as "try a wider range". The reset button clears
+// from/to via RANGE_CONTROL_SCRIPT while preserving the rest of the view
+// state (tab, mode, sort, toggles) — unlike a plain link to "/", which would
+// drop all of it.
+export function renderRangeEmptyNotice(range: RangeInfo | undefined): string {
+  if (!range || range.sessionsInRange > 0 || isAllTime(range)) {
+    return '';
+  }
+  return `
+  <div class="range-empty-notice">
+    <span>No sessions found in the selected range.</span>
+    <button type="button" class="range-reset">View all time</button>
+  </div>`;
 }
 
 export function renderDashboardPage(data: DashboardData): string {
@@ -883,7 +1008,6 @@ export function renderDashboardPage(data: DashboardData): string {
   .header-row {
     display: flex;
     align-items: baseline;
-    justify-content: space-between;
     padding: 28px 36px 20px;
     border-bottom: 1px solid var(--border);
   }
@@ -910,6 +1034,70 @@ export function renderDashboardPage(data: DashboardData): string {
   }
   @keyframes caret-blink {
     50% { opacity: 0; }
+  }
+  .range-control {
+    position: fixed;
+    top: 90px;
+    right: 36px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 12px;
+  }
+  .range-inputs {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .range-input-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .range-input-label input[type='date'] {
+    font: inherit;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 4px 6px;
+    color-scheme: dark;
+  }
+  .range-input-label input[type='date']:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  .range-empty-notice {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    margin-bottom: 12px;
+    font-size: 12px;
+    color: var(--text-muted);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+  }
+  .range-reset {
+    border: none;
+    background: transparent;
+    color: var(--primary);
+    font: inherit;
+    font-size: inherit;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
+  }
+  /* Set on the Insights tab-panel by RANGE_CONTROL_SCRIPT's applyRange while
+     a /insights fetch for a newly picked date range is in flight. */
+  .tab-panel[aria-busy='true'] {
+    opacity: 0.6;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
   }
   .tab-panel {
     flex: 1;
@@ -1049,12 +1237,6 @@ export function renderDashboardPage(data: DashboardData): string {
     padding: 0;
     list-style: none;
     box-sizing: border-box;
-  }
-  .program-list[data-sort='used'] .program-row {
-    order: var(--order-used);
-  }
-  .program-list[data-sort='recent'] .program-row {
-    order: var(--order-recent);
   }
   .program-row {
     display: flex;
@@ -1208,6 +1390,15 @@ export function renderDashboardPage(data: DashboardData): string {
     .spoke-label {
       transition: opacity 700ms ease;
     }
+  }
+  /* Outside the media query above (and thus always winning, regardless of
+     prefers-reduced-motion) so setActiveTab's restore-on-load jump never
+     animates: it toggles this class around the rotation/opacity change it
+     makes, suppressing exactly the two transitions spin() otherwise relies
+     on. */
+  .wheel.wheel-instant,
+  .wheel.wheel-instant .spoke-label {
+    transition: none;
   }
   .wheel-hint {
     position: fixed;
@@ -1565,6 +1756,20 @@ export function renderDashboardPage(data: DashboardData): string {
     // Set by CHART_ZOOM_SCRIPT once it wires up each chart panel; called by
     // chartControlsScript's render() so switching scenes also resets zoom.
     var resetChartZoom = function () {};
+    // Set by wheelScript. Jumps straight to a named tab with no spin
+    // animation — used to restore the tab a reload landed on.
+    var setActiveTab = function () {};
+    // Set by RANGE_CONTROL_SCRIPT once the initial view-state restore below
+    // has finished, so wheelScript's own init call and setActiveTab's restore
+    // call don't write a URL before there's anything worth recording. Called
+    // by wheelScript's updatePanels() on every real tab change afterwards.
+    var onTabChange = function () {};
+    // Set by chartControlsScript. Called by RANGE_CONTROL_SCRIPT after a
+    // range swap replaces the Insights panel's <g class="chart-scenes">, so
+    // the scene elements chartControlsScript cached at load get re-queried
+    // and the currently selected mode/topN/filters are re-applied to
+    // whichever of the freshly fetched scenes matches.
+    var reloadInsightsScenes = function () {};
 
     ${wheelScript(WHEEL_TABS)}
 
@@ -1583,6 +1788,8 @@ export function renderDashboardPage(data: DashboardData): string {
     ${PROGRAM_LIST_SCRIPT}
 
     ${SESSION_LIST_SCRIPT}
+
+    ${RANGE_CONTROL_SCRIPT}
   </script>
 </body>
 </html>`;
