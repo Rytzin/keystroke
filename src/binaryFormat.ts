@@ -1,7 +1,7 @@
 import { encodeVarint, decodeVarint } from './varint';
 
 const MAGIC_BYTES = Buffer.from('KLG', 'ascii');
-const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 2;
 export const HEADER_LENGTH = 12;
 
 export interface KeyEventRecord {
@@ -35,11 +35,34 @@ export function encodeHeader(startEpochMs: number): Buffer {
   return buf;
 }
 
+// Thrown when a file's header shows it isn't a session this code can read
+// (too short, wrong magic, or a format version from the future). A distinct
+// type so readers aggregating many files can set such a file aside and keep
+// going, without also swallowing unrelated failures like I/O errors or bugs.
+export class InvalidSessionFileError extends Error {
+  constructor(message: string) {
+    super(`Invalid session file: ${message}`);
+    this.name = 'InvalidSessionFileError';
+  }
+}
+
 export function decodeHeader(buf: Buffer): { version: number; startEpochMs: number } {
+  // A crash between creating the file and writing its header leaves an
+  // empty (or, in principle, partial) file behind.
+  if (buf.length < HEADER_LENGTH) {
+    throw new InvalidSessionFileError(`truncated header (${buf.length} of ${HEADER_LENGTH} bytes)`);
+  }
   if (!buf.subarray(0, 3).equals(MAGIC_BYTES)) {
-    throw new Error('Invalid session file: bad magic bytes');
+    throw new InvalidSessionFileError('bad magic bytes');
   }
   const version = buf.readUInt8(3);
+  // Every version up to FORMAT_VERSION stays readable (v2 only added context
+  // records, which a v1 file simply never contains). Records from a newer
+  // format can't be safely parsed with this layout, so refuse them outright
+  // rather than decode them into silently wrong events.
+  if (version < 1 || version > FORMAT_VERSION) {
+    throw new InvalidSessionFileError(`unsupported format version ${version}`);
+  }
   const startEpochMs = Number(buf.readBigUInt64LE(4));
   return { version, startEpochMs };
 }

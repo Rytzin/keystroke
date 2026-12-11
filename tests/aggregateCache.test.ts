@@ -470,3 +470,32 @@ test('buildCachedAggregateSummary still behaves identically now that it wraps lo
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('buildCachedAggregateSummary skips an unreadable file, keeps the good data, and never caches the bad file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    const { file1, file2 } = writeTwoFiles(dir);
+    // Sorts between the two good files, so it's a cold (cacheable) file.
+    const coldBad = join(dir, '20260101T120000.klog');
+    writeFileSync(coldBad, Buffer.from('not a klog'));
+    // Sorts last, so it's the hot file — e.g. capture just created it and
+    // hasn't written the header yet.
+    const hotBad = join(dir, '20260103T000000.klog');
+    writeFileSync(hotBad, Buffer.alloc(0));
+
+    const expected = buildAggregateSummary([file1, file2]);
+    assert.equal(expected.sessionCount, 2);
+
+    const actual = buildCachedAggregateSummary(dir);
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(Object.keys(loadCacheFile(defaultCachePath(dir)).files).sort(), [
+      '20260101T000000.klog',
+      '20260102T000000.klog',
+    ]);
+
+    // Second build is served from the cache and skips the same files.
+    assert.deepEqual(buildCachedAggregateSummary(dir), expected);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

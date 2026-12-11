@@ -6,6 +6,8 @@ import {
   encodeEvent,
   decodeEvent,
   HEADER_LENGTH,
+  FORMAT_VERSION,
+  InvalidSessionFileError,
   type KeyEventRecord,
 } from '../src/binaryFormat';
 
@@ -74,4 +76,35 @@ test('decodes an event starting at a non-zero offset', () => {
   const { record: decoded, bytesRead } = decodeEvent(combined, HEADER_LENGTH);
   assert.deepEqual(decoded, record);
   assert.equal(bytesRead, eventBuf.length);
+});
+
+test('header decode rejects a header shorter than HEADER_LENGTH as an invalid session file', () => {
+  // An empty or few-byte file is what a crash between creating the file and
+  // writing its header leaves behind.
+  assert.throws(() => decodeHeader(Buffer.alloc(0)), InvalidSessionFileError);
+  assert.throws(() => decodeHeader(encodeHeader(1755700000000).subarray(0, HEADER_LENGTH - 1)), /truncated header/);
+});
+
+test('header decode rejects bad magic bytes as an invalid session file', () => {
+  assert.throws(() => decodeHeader(Buffer.alloc(HEADER_LENGTH)), InvalidSessionFileError);
+});
+
+test('header decode rejects a format version it does not know how to read', () => {
+  const future = encodeHeader(1755700000000);
+  future.writeUInt8(FORMAT_VERSION + 1, 3);
+  assert.throws(() => decodeHeader(future), InvalidSessionFileError);
+  assert.throws(() => decodeHeader(future), new RegExp(`unsupported format version ${FORMAT_VERSION + 1}`));
+});
+
+test('header decode still accepts every older format version', () => {
+  // v1 files (from before context capture) exist on disk and must keep
+  // decoding — rejecting them would silently drop those sessions.
+  for (let version = 1; version <= FORMAT_VERSION; version++) {
+    const header = encodeHeader(1755700000000);
+    header.writeUInt8(version, 3);
+    assert.deepEqual(decodeHeader(header), { version, startEpochMs: 1755700000000 });
+  }
+  const zero = encodeHeader(1755700000000);
+  zero.writeUInt8(0, 3);
+  assert.throws(() => decodeHeader(zero), InvalidSessionFileError);
 });
