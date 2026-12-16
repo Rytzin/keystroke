@@ -368,10 +368,8 @@ export const GRAPH_ZOOM_SCRIPT = `
 
       function setupGraphZoom(svg) {
         var viewport = svg.querySelector('.graph-viewport');
-        var nodeGroups = Array.prototype.slice.call(svg.querySelectorAll('.graph-node-group'));
         var MIN_SCALE = 0.5;
         var MAX_SCALE = 4;
-        var CHAR_WIDTH_RATIO = 0.6; // average glyph width as a fraction of font-size
         var scale = 1;
         var translateX = 0;
         var translateY = 0;
@@ -391,18 +389,6 @@ export const GRAPH_ZOOM_SCRIPT = `
           return pt.matrixTransform(ctm.inverse());
         }
 
-        function updateLabelVisibility() {
-          nodeGroups.forEach(function (group) {
-            var radius = parseFloat(group.getAttribute('data-radius'));
-            var fontSize = parseFloat(group.getAttribute('data-font-size'));
-            var word = group.getAttribute('data-word');
-            var onScreenRadius = radius * scale;
-            var estimatedTextWidth = word.length * fontSize * CHAR_WIDTH_RATIO;
-            var label = group.querySelector('.graph-label');
-            label.style.display = onScreenRadius * 2 >= estimatedTextWidth ? 'block' : 'none';
-          });
-        }
-
         svg.addEventListener(
           'wheel',
           function (event) {
@@ -416,7 +402,6 @@ export const GRAPH_ZOOM_SCRIPT = `
             translateY = point.y - worldY * newScale;
             scale = newScale;
             applyTransform();
-            updateLabelVisibility();
           },
           { passive: false },
         );
@@ -441,10 +426,49 @@ export const GRAPH_ZOOM_SCRIPT = `
         });
 
         applyTransform();
-        updateLabelVisibility();
       }
 
       svgs.forEach(setupGraphZoom);
+    })();`;
+
+// Names a hovered satellite in an overlay above the graph — the word only, no
+// stats — and softly blurs every cluster except the hovered one, so the word
+// is readable over a dense cloud and the dot itself stays easy to find. The
+// overlay is a fixed-position element outside the SVG, so no node can draw on
+// top of it and zoom/pan transforms never touch it; it hides on wheel/drag
+// rather than tracking a dot that is moving underneath it.
+export const GRAPH_HOVER_SCRIPT = `
+    (function () {
+      var tip = document.createElement('div');
+      tip.className = 'graph-tip';
+      document.body.appendChild(tip);
+
+      function clear() {
+        tip.classList.remove('show');
+        document.querySelectorAll('.graph-svg.satellite-hover').forEach(function (svg) {
+          svg.classList.remove('satellite-hover');
+        });
+        document.querySelectorAll('.graph-cluster.active').forEach(function (cluster) {
+          cluster.classList.remove('active');
+        });
+      }
+
+      document.addEventListener('mouseover', function (event) {
+        var satellite = event.target.closest && event.target.closest('.graph-satellite');
+        clear();
+        if (!satellite) return;
+        var svg = satellite.closest('.graph-svg');
+        var dot = satellite.querySelector('circle').getBoundingClientRect();
+        tip.textContent = satellite.getAttribute('data-word');
+        tip.style.left = dot.left + dot.width / 2 + 'px';
+        tip.style.top = dot.top + 'px';
+        tip.classList.add('show');
+        satellite.closest('.graph-cluster').classList.add('active');
+        svg.classList.add('satellite-hover');
+      });
+
+      document.addEventListener('wheel', clear, { passive: true });
+      document.addEventListener('mousedown', clear);
     })();`;
 
 // Two independent filters, so four pre-rendered scenes; the id is assembled

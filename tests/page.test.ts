@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderDashboardPage, SPAN_BUDGET, type DashboardData, type DatasetTotals } from '../web/page';
-import { PROGRAM_LIST_SCRIPT } from '../web/pageScript';
+import { PROGRAM_LIST_SCRIPT, GRAPH_HOVER_SCRIPT } from '../web/pageScript';
 import { ACTIVITY_BUCKETS, type ContextSpan, type ReadableSessionFile, type SessionFile } from '../viewer/sessionTimeline';
+import type { HubGraph } from '../viewer/wordGraph';
 
 const ZERO_TOTALS: DatasetTotals = { total: 0, distinct: 0 };
 
@@ -30,10 +31,10 @@ function dashboardData(overrides: Partial<DashboardData>): DashboardData {
     topCharactersNoSpace: [],
     struggleWords: [],
     struggleWordsNoSingleLetters: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-    wordGraphNoSingleLetters: { nodes: [], edges: [] },
-    wordGraphNoStopWordsNoSingleLetters: { nodes: [], edges: [] },
+    wordGraph: { hubs: [], links: [] },
+    wordGraphNoStopWords: { hubs: [], links: [] },
+    wordGraphNoSingleLetters: { hubs: [], links: [] },
+    wordGraphNoStopWordsNoSingleLetters: { hubs: [], links: [] },
     byProgram: [],
     totals: ZERO_ALL_TOTALS,
     ...overrides,
@@ -404,85 +405,81 @@ test('renderDashboardPage includes a "Graph" wheel tab', () => {
   assert.match(html, />Graph</);
 });
 
-test('renderDashboardPage renders one circle per graph node and one line per graph edge', () => {
+// A hub graph fixture: [hub, count, satellites as [word, count, weight]].
+function hubs(...spec: Array<[string, number, Array<[string, number, number]>]>): HubGraph['hubs'] {
+  return spec.map(([word, count, sats]) => ({
+    word,
+    count,
+    satellites: sats.map(([w, c, weight]) => ({ word: w, count: c, weight })),
+  }));
+}
+
+test('renderDashboardPage renders one hub per hub, one dot and spoke per satellite, and one line per hub link', () => {
   const html = renderDashboardPage(
     dashboardData({
       wordGraph: {
-        nodes: [
-          { word: 'the', count: 50 },
-          { word: 'fox', count: 10 },
-          { word: 'dog', count: 8 },
-        ],
-        edges: [
-          { a: 'the', b: 'fox', weight: 5 },
-          { a: 'fox', b: 'dog', weight: 3 },
-        ],
+        hubs: hubs(['the', 50, [['fox', 10, 5], ['dog', 8, 3]]], ['const', 40, [['width', 9, 4]]]),
+        links: [{ a: 'const', b: 'the', weight: 2 }],
       },
     }),
   );
-
-  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
-  const circleCount = (graphScene.match(/<circle class="graph-node"/g) ?? []).length;
-  const lineCount = (graphScene.match(/<line class="graph-edge"/g) ?? []).length;
-  assert.equal(circleCount, 3);
-  assert.equal(lineCount, 2);
+  const graphScene = html.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '';
+  const count = (re: RegExp) => (graphScene.match(re) ?? []).length;
+  assert.equal(count(/<circle class="graph-hub"/g), 2);
+  assert.equal(count(/<circle class="graph-dot"/g), 3);
+  assert.equal(count(/<line class="graph-spoke"/g), 3);
+  assert.equal(count(/<line class="graph-link"/g), 1);
 });
 
-test('renderDashboardPage gives each graph node a hover tooltip with its word and count, no always-visible text label', () => {
-  const html = renderDashboardPage(
-    dashboardData({
-      wordGraph: { nodes: [{ word: 'the', count: 50 }], edges: [] },
-    }),
-  );
-  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
-  assert.match(graphScene, /<title>the: 50<\/title>/);
+test('renderDashboardPage always labels each hub inside its circle, with no stats tooltip', () => {
+  const html = renderDashboardPage(dashboardData({ wordGraph: { hubs: hubs(['the', 50, []]), links: [] } }));
+  const graphScene = html.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '';
+  assert.match(graphScene, /<g class="graph-cluster" data-hub="the">/);
+  assert.match(graphScene, /<text class="graph-hub-label"[^>]*>the<\/text>/);
+  assert.doesNotMatch(graphScene, /<title>/);
 });
 
-test('renderDashboardPage wraps the graph nodes/edges in a transformable viewport group', () => {
-  const html = renderDashboardPage(
-    dashboardData({
-      wordGraph: { nodes: [{ word: 'the', count: 50 }], edges: [] },
-    }),
-  );
-  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
-  assert.match(
-    graphScene,
-    /<svg class="graph-svg"[^>]*>[\s\S]*<g class="graph-viewport">[\s\S]*<circle class="graph-node"/,
-  );
+test('renderDashboardPage names every satellite for the hover overlay, but only draws a label for the strongest 8', () => {
+  const sats: Array<[string, number, number]> = Array.from({ length: 10 }, (_, i) => [`w${i}`, 6, 20 - i]);
+  const html = renderDashboardPage(dashboardData({ wordGraph: { hubs: hubs(['the', 50, sats]), links: [] } }));
+  const graphScene = html.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '';
+  for (let i = 0; i < 10; i++) assert.match(graphScene, new RegExp(`<g class="graph-satellite" data-word="w${i}">`));
+  assert.equal((graphScene.match(/<text class="graph-satellite-label"/g) ?? []).length, 8);
+  assert.doesNotMatch(graphScene, />w8<\/text>/);
 });
 
-test('renderDashboardPage gives each graph node a hidden label carrying its word and radius', () => {
+test('renderDashboardPage escapes words in hub and satellite markup', () => {
   const html = renderDashboardPage(
-    dashboardData({
-      wordGraph: { nodes: [{ word: 'the', count: 50 }], edges: [] },
-    }),
+    dashboardData({ wordGraph: { hubs: hubs(['a<b', 50, [['x"y', 9, 3]]]), links: [] } }),
   );
-  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
-  assert.match(graphScene, /<g class="graph-node-group" data-radius="[0-9.]+" data-word="the"[^>]*>/);
-  assert.match(graphScene, /<text class="graph-label"[^>]*style="display: none[^"]*"[^>]*>the<\/text>/);
+  const graphScene = html.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '';
+  assert.match(graphScene, /data-hub="a&lt;b"/);
+  assert.match(graphScene, /data-word="x&quot;y"/);
 });
 
-test('renderDashboardPage scales each graph label\'s font size with its node radius, not a flat constant', () => {
-  const html = renderDashboardPage(
-    dashboardData({
-      wordGraph: {
-        nodes: [
-          { word: 'the', count: 100 },
-          { word: 'rare', count: 1 },
-        ],
-        edges: [{ a: 'the', b: 'rare', weight: 5 }],
-      },
-    }),
-  );
+test('renderDashboardPage ships the graph hover script, which names a satellite from its data-word and nothing else', () => {
+  const html = renderDashboardPage(dashboardData({ wordGraph: { hubs: hubs(['the', 50, [['fox', 9, 3]]]), links: [] } }));
+  assert.ok(html.includes(GRAPH_HOVER_SCRIPT), 'expected GRAPH_HOVER_SCRIPT inlined in the page');
+  assert.match(GRAPH_HOVER_SCRIPT, /closest\('\.graph-satellite'\)/);
+  assert.match(GRAPH_HOVER_SCRIPT, /getAttribute\('data-word'\)/);
+  // The overlay is word-only: no counts or link weights are rendered for it to show.
+  assert.doesNotMatch(html.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '', /data-(count|weight|info)=/);
+  assert.match(html, /\.graph-tip\b/);
+});
+
+test('renderDashboardPage wraps the graph in a transformable viewport group', () => {
+  const html = renderDashboardPage(dashboardData({ wordGraph: { hubs: hubs(['the', 50, []]), links: [] } }));
   const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
-  const bigGroup = graphScene.match(/<g class="graph-node-group" data-radius="([0-9.]+)" data-word="the" data-font-size="([0-9.]+)">/);
-  const smallGroup = graphScene.match(/<g class="graph-node-group" data-radius="([0-9.]+)" data-word="rare" data-font-size="([0-9.]+)">/);
-  assert.ok(bigGroup, 'expected a graph-node-group for "the"');
-  assert.ok(smallGroup, 'expected a graph-node-group for "rare"');
-  const bigFontSize = Number.parseFloat(bigGroup![2]);
-  const smallFontSize = Number.parseFloat(smallGroup![2]);
-  assert.ok(bigFontSize > smallFontSize, `expected the bigger node's font (${bigFontSize}) to exceed the smaller node's (${smallFontSize})`);
-  assert.match(graphScene, new RegExp(`<text class="graph-label"[^>]*font-size: ${bigGroup![2]}px[^"]*"[^>]*>the</text>`));
+  assert.match(graphScene, /<svg class="graph-svg"[^>]*>[\s\S]*<g class="graph-viewport">[\s\S]*<circle class="graph-hub"/);
+});
+
+test('renderDashboardPage shrinks a long hub word\'s font so it fits inside its circle', () => {
+  const html = renderDashboardPage(
+    dashboardData({ wordGraph: { hubs: hubs(['the', 50, []], ['extraordinarily', 50, []]), links: [] } }),
+  );
+  const fontOf = (word: string) =>
+    Number.parseFloat(html.match(new RegExp(`font-size: ([0-9.]+)px">${word}</text>`))?.[1] ?? 'NaN');
+  assert.ok(fontOf('extraordinarily') < fontOf('the'), 'the long word should get a smaller font');
 });
 
 test('renderDashboardPage shows an empty-state message on the Graph tab when there are no nodes', () => {
@@ -494,20 +491,8 @@ test('renderDashboardPage shows an empty-state message on the Graph tab when the
 test('renderDashboardPage renders a "hide stop words" toggle on the Graph tab, defaulting to the with-stop-words scene visible', () => {
   const html = renderDashboardPage(
     dashboardData({
-      wordGraph: {
-        nodes: [
-          { word: 'the', count: 10 },
-          { word: 'fox', count: 5 },
-        ],
-        edges: [{ a: 'the', b: 'fox', weight: 3 }],
-      },
-      wordGraphNoStopWords: {
-        nodes: [
-          { word: 'fox', count: 5 },
-          { word: 'dog', count: 4 },
-        ],
-        edges: [{ a: 'fox', b: 'dog', weight: 2 }],
-      },
+      wordGraph: { hubs: hubs(['the', 10, [['fox', 5, 3]]]), links: [] },
+      wordGraphNoStopWords: { hubs: hubs(['fox', 5, [['dog', 4, 2]]]), links: [] },
     }),
   );
   const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
@@ -522,27 +507,15 @@ test('renderDashboardPage renders a "hide stop words" toggle on the Graph tab, d
 test('renderDashboardPage renders the with-stop-words and no-stop-words graphs as distinct scenes with their own node sets', () => {
   const html = renderDashboardPage(
     dashboardData({
-      wordGraph: {
-        nodes: [
-          { word: 'the', count: 10 },
-          { word: 'fox', count: 5 },
-        ],
-        edges: [{ a: 'the', b: 'fox', weight: 3 }],
-      },
-      wordGraphNoStopWords: {
-        nodes: [
-          { word: 'fox', count: 5 },
-          { word: 'dog', count: 4 },
-        ],
-        edges: [{ a: 'fox', b: 'dog', weight: 2 }],
-      },
+      wordGraph: { hubs: hubs(['the', 10, [['fox', 5, 3]]]), links: [] },
+      wordGraphNoStopWords: { hubs: hubs(['fox', 5, [['dog', 4, 2]]]), links: [] },
     }),
   );
   const withStopWordsScene = html.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '';
   const noStopWordsScene = html.match(/data-graph-scene="graph-no-stopwords"[\s\S]*?<\/svg>/)?.[0] ?? '';
 
-  assert.match(withStopWordsScene, /data-word="the"/);
-  assert.doesNotMatch(noStopWordsScene, /data-word="the"/);
+  assert.match(withStopWordsScene, /data-hub="the"/);
+  assert.doesNotMatch(noStopWordsScene, /data-hub="the"/);
   assert.match(noStopWordsScene, /data-word="dog"/);
   assert.doesNotMatch(withStopWordsScene, /data-word="dog"/);
 });
@@ -550,13 +523,7 @@ test('renderDashboardPage renders the with-stop-words and no-stop-words graphs a
 test('renderDashboardPage shows its own empty-state message on the no-stop-words graph scene when it alone has no nodes', () => {
   const html = renderDashboardPage(
     dashboardData({
-      wordGraph: {
-        nodes: [
-          { word: 'the', count: 10 },
-          { word: 'it', count: 5 },
-        ],
-        edges: [{ a: 'the', b: 'it', weight: 3 }],
-      },
+      wordGraph: { hubs: hubs(['the', 10, [['it', 5, 3]]]), links: [] },
     }),
   );
   const noStopWordsScene = html.match(/data-graph-scene="graph-no-stopwords"[\s\S]*/)?.[0] ?? '';
@@ -761,7 +728,7 @@ test('renderDashboardPage renders a scene for every combination of the two word 
 });
 
 test('renderDashboardPage renders all four graph scenes with only the unfiltered one visible', () => {
-  const graph = { nodes: [{ word: 'fox', count: 4 }], edges: [] };
+  const graph = { hubs: hubs(['fox', 4, []]), links: [] };
   const html = renderDashboardPage(
     dashboardData({
       wordGraph: graph,
@@ -827,7 +794,7 @@ test('INVARIANT: the insights datasets the controls can select are exactly the o
 });
 
 test('INVARIANT: every graph filter combination resolves to a rendered scene', () => {
-  const graph = { nodes: [{ word: 'fox', count: 4 }], edges: [] };
+  const graph = { hubs: hubs(['fox', 4, []]), links: [] };
   const html = renderDashboardPage(
     dashboardData({
       wordGraph: graph,

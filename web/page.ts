@@ -1,17 +1,18 @@
 import type { WordCount } from '../viewer/wordStats';
 import type { StruggleWord } from '../viewer/struggleWords';
-import type { WordGraph } from '../viewer/wordGraph';
+import type { HubGraph } from '../viewer/wordGraph';
 import type { ProgramBreakdown } from '../viewer/aggregateViewer';
 import type { SessionFile, ReadableSessionFile } from '../viewer/sessionTimeline';
 import { programFoldKey } from '../viewer/programName';
 import { formatLocalDay, isAllTime } from '../viewer/dateRange';
 import { computeChartLayout, tickToY, DEFAULT_BAR_GAP_RATIO, DEFAULT_TICK_COUNT, type BarGeometry } from './chart';
-import { computeGraphLayout } from './graphLayout';
+import { computeHubLayout, type HubLayout, type HubLayoutCluster } from './graphLayout';
 import {
   wheelScript,
   chartControlsScript,
   BAR_READOUT_SCRIPT,
   GRAPH_ZOOM_SCRIPT,
+  GRAPH_HOVER_SCRIPT,
   GRAPH_FILTERS_SCRIPT,
   STRUGGLE_FILTER_SCRIPT,
   chartZoomScript,
@@ -709,58 +710,82 @@ function renderProgramList(programs: ProgramBreakdown[], icons: Map<string, stri
     </ul>`;
 }
 
-const GRAPH_WIDTH = 900;
-const GRAPH_HEIGHT = 560;
-const GRAPH_MIN_FONT = 8;
-const GRAPH_MAX_FONT = 14;
-const GRAPH_FONT_RATIO = 0.45;
+// Hub labels sit inside the hub circle: sized from the radius, then shrunk so a
+// long word ("priority") still fits across it.
+const HUB_LABEL_MIN_FONT = 9;
+const HUB_LABEL_MAX_FONT = 20;
+const HUB_LABEL_RADIUS_RATIO = 0.45;
+const HUB_LABEL_PADDING = 6;
+const CHAR_WIDTH_RATIO = 0.6; // average glyph width as a fraction of font-size
+const SATELLITE_LABEL_GAP = 4;
 
-function computeLabelFontSize(radius: number): number {
-  return Math.max(GRAPH_MIN_FONT, Math.min(GRAPH_MAX_FONT, radius * GRAPH_FONT_RATIO));
+function hubLabelFontSize(radius: number, word: string): number {
+  const bySize = radius * HUB_LABEL_RADIUS_RATIO + 4;
+  const toFit = (radius * 2 - HUB_LABEL_PADDING) / (Math.max(word.length, 1) * CHAR_WIDTH_RATIO);
+  return Math.max(HUB_LABEL_MIN_FONT, Math.min(HUB_LABEL_MAX_FONT, bySize, toFit));
 }
 
-function renderGraphEdges(layout: ReturnType<typeof computeGraphLayout>): string {
-  const maxWeight = layout.edges.reduce((max, e) => Math.max(max, e.weight), 1);
-  const nodeByWord = new Map(layout.nodes.map((n) => [n.word, n]));
-  return layout.edges
-    .map((edge) => {
-      const a = nodeByWord.get(edge.a);
-      const b = nodeByWord.get(edge.b);
+// Thicker, brighter lines for stronger links, relative to the strongest of their kind.
+function linkStyle(weight: number, maxWeight: number, base: { width: number; opacity: number }): string {
+  const strength = maxWeight > 0 ? weight / maxWeight : 0;
+  return `stroke-width="${(base.width + 1.6 * strength).toFixed(2)}" opacity="${(base.opacity + 0.4 * strength).toFixed(2)}"`;
+}
+
+function renderHubLinks(layout: HubLayout): string {
+  const byWord = new Map(layout.clusters.map((c) => [c.word, c]));
+  const maxWeight = layout.links.reduce((m, l) => Math.max(m, l.weight), 0);
+  return layout.links
+    .map((link) => {
+      const a = byWord.get(link.a);
+      const b = byWord.get(link.b);
       if (!a || !b) return '';
-      const strength = edge.weight / maxWeight;
-      const strokeWidth = (1 + 3 * strength).toFixed(2);
-      const opacity = (0.15 + 0.55 * strength).toFixed(2);
-      return `<line class="graph-edge" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${strokeWidth}" opacity="${opacity}" />`;
+      return `<line class="graph-link" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" ${linkStyle(link.weight, maxWeight, { width: 1, opacity: 0.12 })} />`;
     })
     .join('');
 }
 
-function renderGraphNodes(layout: ReturnType<typeof computeGraphLayout>): string {
-  return layout.nodes
-    .map((node) => {
-      const radius = node.radius.toFixed(2);
-      const fontSize = computeLabelFontSize(node.radius).toFixed(2);
-      const word = escapeXml(node.word);
-      const tooltip = escapeXml(`${node.word}: ${node.count}`);
-      return `
-      <g class="graph-node-group" data-radius="${radius}" data-word="${word}" data-font-size="${fontSize}">
-        <circle class="graph-node" cx="${node.x}" cy="${node.y}" r="${radius}"><title>${tooltip}</title></circle>
-        <text class="graph-label" x="${node.x}" y="${node.y}" text-anchor="middle" dominant-baseline="middle" style="display: none; font-size: ${fontSize}px">${word}</text>
+// Spokes first, then dots, then the hub on top, so a hub is never hidden
+// under its own satellites. Labelled satellites put their word on the far side
+// of the dot from the hub; the rest are named by the hover overlay (see
+// GRAPH_HOVER_SCRIPT), which reads data-word.
+function renderCluster(cluster: HubLayoutCluster): string {
+  const maxWeight = cluster.satellites.reduce((m, s) => Math.max(m, s.weight), 0);
+  const spokes = cluster.satellites
+    .map((s) => `<line class="graph-spoke" x1="${cluster.x}" y1="${cluster.y}" x2="${s.x}" y2="${s.y}" ${linkStyle(s.weight, maxWeight, { width: 0.8, opacity: 0.18 })} />`)
+    .join('');
+  const satellites = cluster.satellites
+    .map((s) => {
+      const word = escapeXml(s.word);
+      let label = '';
+      if (s.labelled) {
+        const angle = Math.atan2(s.y - cluster.y, s.x - cluster.x);
+        const lx = (s.x + Math.cos(angle) * (s.radius + SATELLITE_LABEL_GAP)).toFixed(2);
+        const ly = (s.y + Math.sin(angle) * (s.radius + SATELLITE_LABEL_GAP)).toFixed(2);
+        const anchor = Math.cos(angle) >= 0 ? 'start' : 'end';
+        label = `<text class="graph-satellite-label" x="${lx}" y="${ly}" text-anchor="${anchor}" dominant-baseline="middle">${word}</text>`;
+      }
+      return `<g class="graph-satellite" data-word="${word}"><circle class="graph-dot" cx="${s.x}" cy="${s.y}" r="${s.radius.toFixed(2)}" />${label}</g>`;
+    })
+    .join('');
+  const word = escapeXml(cluster.word);
+  return `
+      <g class="graph-cluster" data-hub="${word}">
+        ${spokes}${satellites}
+        <circle class="graph-hub" cx="${cluster.x}" cy="${cluster.y}" r="${cluster.radius.toFixed(2)}" />
+        <text class="graph-hub-label" x="${cluster.x}" y="${cluster.y}" text-anchor="middle" dominant-baseline="central" style="font-size: ${hubLabelFontSize(cluster.radius, cluster.word).toFixed(2)}px">${word}</text>
       </g>`;
-    })
-    .join('');
 }
 
-// computeGraphLayout is a deterministic force simulation (no Math.random, no
-// clock — see graphLayout.ts), so the same WordGraph object always produces
-// the same markup. Struggle/Programs/Graph are range-independent (see
-// server.ts's DashboardBase), so across a range switch the four WordGraph
-// objects keep their identity and this memo turns ~253ms of layout work into
-// a WeakMap lookup. Keyed on the graph object itself: a new merge naturally
-// produces a new key, so this can never serve stale markup for changed data.
-const graphSvgCache = new WeakMap<WordGraph, Map<string, string>>();
+// computeHubLayout is deterministic (seeded per hub, no Math.random, no clock
+// — see graphLayout.ts), so the same graph object always produces the same
+// markup. Struggle/Programs/Graph are range-independent (see server.ts's
+// DashboardBase), so across a range switch the four graph objects keep their
+// identity and this memo turns the layout work into a WeakMap lookup. Keyed on
+// the graph object itself: a new merge naturally produces a new key, so this
+// can never serve stale markup for changed data.
+const graphSvgCache = new WeakMap<HubGraph, Map<string, string>>();
 
-function renderGraphSvg(sceneId: string, graph: WordGraph, visibleByDefault: boolean): string {
+function renderGraphSvg(sceneId: string, graph: HubGraph, visibleByDefault: boolean): string {
   const cacheKey = `${sceneId}|${visibleByDefault}`;
   let cached = graphSvgCache.get(graph);
   const hit = cached?.get(cacheKey);
@@ -769,15 +794,15 @@ function renderGraphSvg(sceneId: string, graph: WordGraph, visibleByDefault: boo
   }
   const display = visibleByDefault ? 'block' : 'none';
   let html: string;
-  if (graph.nodes.length === 0) {
+  if (graph.hubs.length === 0) {
     html = `<p class="coming-soon" data-graph-scene="${sceneId}" style="display: ${display}">Not enough word data yet &mdash; keep typing and words used together will show up here.</p>`;
   } else {
-    const layout = computeGraphLayout(graph.nodes, graph.edges, { width: GRAPH_WIDTH, height: GRAPH_HEIGHT });
+    const layout = computeHubLayout(graph);
     html = `
     <svg class="graph-svg" data-graph-scene="${sceneId}" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" style="display: ${display}">
       <g class="graph-viewport">
-        ${renderGraphEdges(layout)}
-        ${renderGraphNodes(layout)}
+        ${renderHubLinks(layout)}
+        ${layout.clusters.map(renderCluster).join('')}
       </g>
     </svg>`;
   }
@@ -790,8 +815,8 @@ function renderGraphSvg(sceneId: string, graph: WordGraph, visibleByDefault: boo
 }
 
 // One pre-laid-out scene per combination of the two filters. Each is its own
-// force simulation because removing a word doesn't just hide a circle — it
-// changes which words are adjacent, and so where every remaining node settles.
+// hub graph because removing a word doesn't just hide a dot — it changes which
+// words are most frequent, which are adjacent, and so which hub each word joins.
 function renderGraphScene(data: DashboardData): string {
   return `
     ${renderGraphSvg('graph', data.wordGraph, true)}
@@ -887,10 +912,10 @@ export interface DashboardData {
   topCharactersNoSpace: WordCount[];
   struggleWords: StruggleWord[];
   struggleWordsNoSingleLetters: StruggleWord[];
-  wordGraph: WordGraph;
-  wordGraphNoStopWords: WordGraph;
-  wordGraphNoSingleLetters: WordGraph;
-  wordGraphNoStopWordsNoSingleLetters: WordGraph;
+  wordGraph: HubGraph;
+  wordGraphNoStopWords: HubGraph;
+  wordGraphNoSingleLetters: HubGraph;
+  wordGraphNoStopWordsNoSingleLetters: HubGraph;
   byProgram: ProgramBreakdown[];
   // The .klog files themselves, newest first, for the Sessions tab. Read
   // straight from disk rather than through the aggregate cache, so window
@@ -1334,18 +1359,71 @@ export function renderDashboardPage(data: DashboardData): string {
   .tab-panel > svg {
     min-height: 0;
   }
-  .graph-node {
+  /* Hub graph: one colour scheme from the dashboard tokens; clusters are told
+     apart by space alone (no per-cluster colours or outlines, by design). */
+  .graph-hub {
     fill: var(--primary-strong);
     stroke: var(--text);
     stroke-width: 1.5;
   }
-  .graph-edge {
+  .graph-hub-label {
+    fill: #fff;
+    font-family: var(--font-sans);
+    font-weight: 600;
+    pointer-events: none;
+  }
+  .graph-dot {
+    fill: var(--primary);
+    stroke: var(--bg);
+    stroke-width: 1;
+  }
+  .graph-spoke,
+  .graph-link {
     stroke: var(--primary);
   }
-  .graph-label {
+  .graph-satellite-label {
     fill: var(--text);
+    opacity: 0.8;
     font-family: var(--font-sans);
+    font-size: 11px;
     pointer-events: none;
+  }
+  .graph-svg:hover .graph-cluster {
+    opacity: 0.35;
+  }
+  .graph-svg .graph-cluster:hover {
+    opacity: 1;
+  }
+  /* Hovering a satellite: every other cluster (and the hub links) goes soft,
+     and the hovered word appears in .graph-tip above everything. */
+  .graph-cluster,
+  .graph-link {
+    transition: opacity 0.15s ease, filter 0.15s ease;
+  }
+  .graph-svg.satellite-hover .graph-cluster:not(.active),
+  .graph-svg.satellite-hover .graph-link {
+    filter: blur(1.2px);
+  }
+  .graph-tip {
+    position: fixed;
+    z-index: 50;
+    pointer-events: none;
+    transform: translate(-50%, calc(-100% - 12px));
+    padding: 7px 11px;
+    border: 1px solid var(--primary);
+    border-radius: 8px;
+    background: var(--surface);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+  .graph-tip.show {
+    opacity: 1;
   }
   .wheel {
     position: fixed;
@@ -1778,6 +1856,7 @@ export function renderDashboardPage(data: DashboardData): string {
     ${BAR_READOUT_SCRIPT}
 
     ${GRAPH_ZOOM_SCRIPT}
+    ${GRAPH_HOVER_SCRIPT}
 
     ${GRAPH_FILTERS_SCRIPT}
 

@@ -54,7 +54,7 @@ test('startServer serves the rendered dashboard page over HTTP', async () => {
   }
 });
 
-test('buildDashboardHtml requests a wider word graph than the wordGraph module default of 30 nodes', () => {
+test('buildDashboardHtml renders the Graph tab as a hub graph with the default twelve hubs', () => {
   const dir = mkdtempSync(join(tmpdir(), 'klog-server-test-'));
   const down = (keycode: number, deltaMs: number): KeyEventRecord => ({
     eventType: 'down',
@@ -78,11 +78,11 @@ test('buildDashboardHtml requests a wider word graph than the wordGraph module d
   }
 
   const buffers = [encodeHeader(1000)];
-  // Type the same 40 distinct two-letter "words" twice in a row, so every
-  // word's count and every adjacent-word edge weight clears the graph's
-  // default minEdgeWeight of 2 — all 40 survive as graph nodes only if
-  // maxNodes is wired past wordGraph's default cap of 30.
-  for (let pass = 0; pass < 2; pass++) {
+  // Type the same 40 distinct two-letter "words" five times over, so every
+  // word clears the default minimum count of 5 and every adjacent pair the
+  // minimum link weight of 2. The twelve most frequent become hubs; with
+  // equal counts the rest of the graph is still built end to end.
+  for (let pass = 0; pass < 5; pass++) {
     for (let i = 0; i < WORD_COUNT; i++) {
       for (const keycode of wordKeycodes(i)) {
         buffers.push(encodeEvent(down(keycode, 50)));
@@ -99,8 +99,9 @@ test('buildDashboardHtml requests a wider word graph than the wordGraph module d
     // (just display:none), so counting the whole Graph tab-panel would
     // double up on nodes that survive in both.
     const graphScene = html.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '';
-    const circleCount = (graphScene.match(/<circle class="graph-node"/g) ?? []).length;
-    assert.equal(circleCount, WORD_COUNT);
+    const hubCount = (graphScene.match(/<circle class="graph-hub"/g) ?? []).length;
+    assert.equal(hubCount, 12);
+    assert.match(graphScene, /<circle class="graph-dot"/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

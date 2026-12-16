@@ -4,7 +4,7 @@ import { readSessionFile } from './sessionReader';
 import { keycodeName, SPACE_KEYCODE } from './keycodeNames';
 import { extractWordInstances, countWords, topWords, type WordCount, type WordInstance } from './wordStats';
 import { rankStruggleWords, DEFAULT_STRUGGLE_LIMIT, type StruggleWord } from './struggleWords';
-import { countAdjacentWordPairs, buildWordGraph, type WordGraph, type WordGraphOptions } from './wordGraph';
+import { countAdjacentWordPairs, buildHubGraph, type HubGraph, type HubGraphOptions } from './wordGraph';
 import { STOP_WORDS } from './stopWords';
 import { isSingleLetterWord, SINGLE_LETTER_WORDS, STOP_OR_SINGLE_LETTER_WORDS } from './wordFilters';
 import { topNEntries } from './topN';
@@ -61,10 +61,10 @@ export interface AggregateSummary {
   topWordsNoStopWordsNoSingleLetters: WordCount[];
   struggleWords: StruggleWord[];
   struggleWordsNoSingleLetters: StruggleWord[];
-  wordGraph: WordGraph;
-  wordGraphNoStopWords: WordGraph;
-  wordGraphNoSingleLetters: WordGraph;
-  wordGraphNoStopWordsNoSingleLetters: WordGraph;
+  wordGraph: HubGraph;
+  wordGraphNoStopWords: HubGraph;
+  wordGraphNoSingleLetters: HubGraph;
+  wordGraphNoStopWordsNoSingleLetters: HubGraph;
   byProgram: ProgramBreakdown[];
 }
 
@@ -88,7 +88,7 @@ function topNKeycodes(
 
 export interface BuildAggregateSummaryOptions {
   topLimit?: number;
-  wordGraph?: WordGraphOptions;
+  wordGraph?: HubGraphOptions;
   // A session counts entirely toward its startEpochMs — there is no
   // per-keystroke timestamp cheap enough to slice a session mid-file (see
   // WordInstance's comment on why titles/timestamps aren't persisted per
@@ -452,14 +452,14 @@ export function mergeContributions(
     struggleWordsNoSingleLetters: struggleRanking
       .filter((entry) => !isSingleLetterWord(entry.word))
       .slice(0, DEFAULT_STRUGGLE_LIMIT),
-    wordGraph: buildWordGraph(wordCounts, edgeCounts, options.wordGraph),
-    wordGraphNoStopWords: buildWordGraph(wordCountsNoStopWords, edgeCountsNoStopWords, options.wordGraph),
-    wordGraphNoSingleLetters: buildWordGraph(
+    wordGraph: buildHubGraph(wordCounts, edgeCounts, options.wordGraph),
+    wordGraphNoStopWords: buildHubGraph(wordCountsNoStopWords, edgeCountsNoStopWords, options.wordGraph),
+    wordGraphNoSingleLetters: buildHubGraph(
       wordCountsNoSingleLetters,
       edgeCountsNoSingleLetters,
       options.wordGraph,
     ),
-    wordGraphNoStopWordsNoSingleLetters: buildWordGraph(
+    wordGraphNoStopWordsNoSingleLetters: buildHubGraph(
       wordCountsNoStopWordsNoSingleLetters,
       edgeCountsNoStopWordsNoSingleLetters,
       options.wordGraph,

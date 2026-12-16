@@ -50,10 +50,10 @@ function summaryFixture(overrides: Partial<AggregateSummary>): AggregateSummary 
     topWordsNoStopWordsNoSingleLetters: [],
     struggleWords: [],
     struggleWordsNoSingleLetters: [],
-    wordGraph: { nodes: [], edges: [] },
-    wordGraphNoStopWords: { nodes: [], edges: [] },
-    wordGraphNoSingleLetters: { nodes: [], edges: [] },
-    wordGraphNoStopWordsNoSingleLetters: { nodes: [], edges: [] },
+    wordGraph: { hubs: [], links: [] },
+    wordGraphNoStopWords: { hubs: [], links: [] },
+    wordGraphNoSingleLetters: { hubs: [], links: [] },
+    wordGraphNoStopWordsNoSingleLetters: { hubs: [], links: [] },
     byProgram: [],
     ...overrides,
   };
@@ -228,12 +228,10 @@ test('buildAggregateSummary computes a wordGraph, never linking words across a s
     const SPACE = 0x0039;
     const word = (codes: number[]) => [...codes.map(down), down(SPACE)];
 
-    // file1: "quick cat" — file2: "fox jump" — each file gives its first
-    // word a real within-file edge (so it survives buildWordGraph's
-    // edgeless-node filter) while still testing the thing this test is
-    // actually about: if the two files' word instances were concatenated
-    // before counting edges, "quick|fox" would wrongly appear as an edge,
-    // since they'd look adjacent.
+    // file1: "quick cat" — file2: "fox jump". All four words are hubs here,
+    // so any adjacency between them shows up as a hub link. If the two
+    // files' word instances were concatenated before counting edges,
+    // "fox|quick" would wrongly appear, since they'd look adjacent.
     const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [
       ...word([Q, U, I, C, K]),
       ...word([C, A, T]),
@@ -243,14 +241,11 @@ test('buildAggregateSummary computes a wordGraph, never linking words across a s
       ...word([J, U, M, P]),
     ]);
 
-    const summary = buildAggregateSummary([file1, file2], { wordGraph: { minEdgeWeight: 1 } });
-    assert.ok(summary.wordGraph.nodes.some((n) => n.word === 'quick'));
-    assert.ok(summary.wordGraph.nodes.some((n) => n.word === 'fox'));
-    assert.equal(
-      summary.wordGraph.edges.some(
-        (e) => (e.a === 'quick' && e.b === 'fox') || (e.a === 'fox' && e.b === 'quick'),
-      ),
-      false,
+    const summary = buildAggregateSummary([file1, file2], { wordGraph: { hubCount: 4, minLinkWeight: 1 } });
+    assert.deepEqual(summary.wordGraph.hubs.map((h) => h.word).sort(), ['cat', 'fox', 'jump', 'quick']);
+    assert.deepEqual(
+      summary.wordGraph.links.map((l) => `${l.a}|${l.b}`).sort(),
+      ['cat|quick', 'fox|jump'],
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -476,31 +471,29 @@ test('buildAggregateSummary computes a wordGraphNoStopWords that drops stop-word
     const word = (codes: number[]) => [...codes.map(down), down(SPACE)];
 
     // "fox the dog" — "the" is a stop word, so wordGraphNoStopWords should
-    // drop it as a node entirely and link fox<->dog directly, even though
-    // they're not adjacent in the raw typed sequence.
+    // drop it entirely and link fox<->dog directly, even though they're not
+    // adjacent in the raw typed sequence.
     const file = writeSessionFile(dir, '20260101T000000.klog', 1000, [
       ...word([F, O, X]),
       ...word([T, H, E]),
       ...word([D, O, G]),
     ]);
 
-    const summary = buildAggregateSummary([file], { wordGraph: { minEdgeWeight: 1 } });
-    assert.equal(
-      summary.wordGraphNoStopWords.nodes.some((n) => n.word === 'the'),
-      false,
-      'expected "the" to be dropped as a stop-word node',
+    const summary = buildAggregateSummary([file], { wordGraph: { hubCount: 3, minLinkWeight: 1 } });
+    assert.deepEqual(
+      summary.wordGraphNoStopWords.hubs.map((h) => h.word).sort(),
+      ['dog', 'fox'],
+      'expected "the" to be dropped as a stop word',
     );
-    assert.ok(summary.wordGraphNoStopWords.nodes.some((n) => n.word === 'fox'));
-    assert.ok(summary.wordGraphNoStopWords.nodes.some((n) => n.word === 'dog'));
-    assert.ok(
-      summary.wordGraphNoStopWords.edges.some(
-        (e) => (e.a === 'fox' && e.b === 'dog') || (e.a === 'dog' && e.b === 'fox'),
-      ),
+    assert.deepEqual(
+      summary.wordGraphNoStopWords.links,
+      [{ a: 'dog', b: 'fox', weight: 1 }],
       'expected fox and dog to be linked directly once "the" is removed from the sequence',
     );
     // The regular wordGraph is unaffected — "the" still appears there since
     // it's real typed data, and fox/dog are still only linked to "the".
-    assert.ok(summary.wordGraph.nodes.some((n) => n.word === 'the'));
+    assert.ok(summary.wordGraph.hubs.some((h) => h.word === 'the'));
+    assert.equal(summary.wordGraph.links.some((l) => l.a === 'dog' && l.b === 'fox'), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -768,13 +761,13 @@ test('buildAggregateSummary drops single-letter words from the word, graph and t
 
     // Unfiltered, "d" is the hub: fox and dog only reach each other through it.
     assert.ok(
-      summary.wordGraph.edges.some((e) => e.a === 'd' || e.b === 'd'),
+      summary.wordGraph.links.some((l) => l.a === 'd' || l.b === 'd'),
       'the unfiltered graph should link the single letter to its neighbours',
     );
     assert.equal(
-      summary.wordGraph.edges.some((e) => (e.a === 'dog' && e.b === 'fox') || (e.a === 'fox' && e.b === 'dog')),
+      summary.wordGraph.links.some((l) => l.a === 'dog' && l.b === 'fox'),
       false,
-      'fox and dog are never adjacent in the raw sequence',
+      'fox and dog sit side by side only once in the raw sequence, below the link floor',
     );
 
     // Filtered, the single letter is removed from the sequence *before*
@@ -782,10 +775,10 @@ test('buildAggregateSummary drops single-letter words from the word, graph and t
     // stop words already get. This is the behaviour, not an accident of
     // hiding nodes after the fact.
     assert.equal(
-      summary.wordGraphNoSingleLetters.nodes.some((n) => n.word.length === 1),
+      summary.wordGraphNoSingleLetters.hubs.some((h) => h.word.length === 1),
       false,
     );
-    assert.deepEqual(summary.wordGraphNoSingleLetters.edges, [{ a: 'dog', b: 'fox', weight: 3 }]);
+    assert.deepEqual(summary.wordGraphNoSingleLetters.links, [{ a: 'dog', b: 'fox', weight: 3 }]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

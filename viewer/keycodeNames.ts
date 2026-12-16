@@ -1,9 +1,11 @@
 // uiohook-napi's keycode field is a Windows Set-1 keyboard scan code: a
 // single byte for most keys, or 0xE0 followed by a byte for "extended"
-// keys (arrows, right-side modifiers, navigation cluster). See
-// docs/superpowers/specs/2026-08-20-keystroke-logger-design.md's Library
-// Note for why this is one 2-byte field instead of separate vkey/scancode
-// fields.
+// keys (arrows, right-side modifiers, navigation cluster). It's stored as
+// one 2-byte field rather than separate vkey/scancode fields because the
+// library exposes only this single value, and it already tells left and
+// right modifiers apart (Ctrl = 0x001D vs CtrlRight = 0x0E1D), which is all
+// the separate fields plus an extended-key flag were for. Same 3-byte record
+// size either way.
 
 const BASE_KEY_NAMES: Record<number, string> = {
   0x01: 'Esc',

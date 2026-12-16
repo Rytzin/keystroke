@@ -1,4 +1,5 @@
-// Safety net for the refactors described in docs/backend-analysis.md.
+// Safety net for the backend refactors (fixes B2-B9, P10-P12, M14-M16; B1 is
+// still open, see below).
 //
 // Two kinds of test live here, and the difference matters:
 //
@@ -25,7 +26,7 @@ import { SessionWriter } from '../src/sessionWriter';
 import { readSessionFile, type DecodedEvent } from '../viewer/sessionReader';
 import { extractWordInstances } from '../viewer/wordStats';
 import { computeStruggleWords } from '../viewer/struggleWords';
-import { buildWordGraph } from '../viewer/wordGraph';
+import { buildHubGraph } from '../viewer/wordGraph';
 import {
   buildAggregateSummary,
   computeFileContribution,
@@ -34,7 +35,7 @@ import {
 } from '../viewer/aggregateViewer';
 import { buildCachedAggregateSummary, defaultCachePath, loadCacheFile } from '../viewer/aggregateCache';
 import { resolveProgramIcons, iconCacheDir } from '../viewer/programIcon';
-import { computeGraphLayout } from '../web/graphLayout';
+import { computeHubLayout } from '../web/graphLayout';
 import { chartZoomScript } from '../web/pageScript';
 import { buildDashboardHtml, resetDashboardMemo } from '../web/server';
 import { parseDateRange } from '../viewer/dateRange';
@@ -189,7 +190,15 @@ test('INVARIANT: backspace on an empty buffer records nothing', () => {
 // too: mechanically it is the same shape as cat-<bs><bs><bs>-dog.
 //
 // So this needs a decision about what deltas MEAN once the buffer empties, not
-// a one-liner. See docs/backend-analysis.md#b1 for the three options. Note that
+// a one-liner. The three options:
+//   1. Reset only when the deleted run is substantial (>= 2 backspaces to
+//      empty): keeps the b-<bs>-b-e test, severs cat -> dog. A heuristic with
+//      a magic number.
+//   2. Always reset on empty: cleanest rule, but retires that test and loses
+//      single-letter typo corrections.
+//   3. Keep today's behaviour and redefine deltas as "all effort since the
+//      last word boundary": cheapest, but Struggle still blames dog for cat.
+// Note that
 // `deltas.length === word.length - 1` is an invariant the analysis proposed,
 // not one the codebase ever promised.
 //
@@ -618,9 +627,9 @@ test('INVARIANT: a cached build equals an uncached build across every summary fi
   writeRealisticSessions(dir);
   const files = [join(dir, '20260101T000000.klog'), join(dir, '20260102T000000.klog')];
 
-  const uncached = buildAggregateSummary(files, { topLimit: 50, wordGraph: { maxNodes: 200 } });
-  const coldCache = buildCachedAggregateSummary(dir, { topLimit: 50, wordGraph: { maxNodes: 200 } });
-  const warmCache = buildCachedAggregateSummary(dir, { topLimit: 50, wordGraph: { maxNodes: 200 } });
+  const uncached = buildAggregateSummary(files, { topLimit: 50 });
+  const coldCache = buildCachedAggregateSummary(dir, { topLimit: 50 });
+  const warmCache = buildCachedAggregateSummary(dir, { topLimit: 50 });
 
   assert.deepEqual(coldCache, uncached);
   assert.deepEqual(warmCache, uncached);
@@ -1023,18 +1032,18 @@ test('INVARIANT: each Top-N scene is a strict prefix of the next larger one', ()
 // INVARIANT. Memoizing the dashboard (P10) is only correct if the layout is a
 // pure function of its input. The module comment claims deterministic
 // placement; this proves it.
-test('INVARIANT: computeGraphLayout is deterministic for identical input', () => {
+test('INVARIANT: computeHubLayout is deterministic for identical input', () => {
   const wordCounts = new Map<string, number>();
   for (let i = 0; i < 40; i++) wordCounts.set(`w${i}`, 40 - i);
   const edgeCounts = new Map<string, number>();
   const words = [...wordCounts.keys()];
   for (let i = 0; i < words.length - 1; i++) edgeCounts.set(`${words[i]}|${words[i + 1]}`, 5);
 
-  const graph = buildWordGraph(wordCounts, edgeCounts, { maxNodes: 30 });
-  assert.ok(graph.nodes.length > 0, 'fixture should produce graph nodes');
+  const graph = buildHubGraph(wordCounts, edgeCounts, { hubCount: 5 });
+  assert.ok(graph.hubs.some((h) => h.satellites.length > 0), 'fixture should produce hubs with satellites');
 
-  const a = computeGraphLayout(graph.nodes, graph.edges);
-  const b = computeGraphLayout(graph.nodes, graph.edges);
+  const a = computeHubLayout(graph);
+  const b = computeHubLayout(graph);
 
   assert.deepEqual(a, b);
 });

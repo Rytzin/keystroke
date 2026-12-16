@@ -43,9 +43,10 @@ function renderInputsKey(sessionsDir: string): string {
   return parts.join('|');
 }
 
-// Rendering is expensive and entirely synchronous: four force-directed graph
-// layouts (O(n^2 * 400 iterations) each, ~90ms apiece at maxNodes 200 — see
-// renderGraphSvg's own memo in page.ts for why these don't get paid twice), a
+// Rendering is expensive and entirely synchronous: four hub-graph layouts
+// (each cluster relaxes O(satellites² × 220 iterations), tens of ms apiece on
+// six months of data — see renderGraphSvg's own memo in page.ts for why these
+// don't get paid twice), a
 // full cache reparse, the whole merge, and a ~500ms decode of every .klog for
 // the Sessions tab. Only the Insights numbers below actually depend on the
 // selected range — see loadDashboardBase — so the HTML memo mainly exists to
@@ -101,7 +102,7 @@ function loadDashboardBase(sessionsDir: string, inputsKey: string): DashboardBas
   // Struggle, Programs and Graph are deliberately never scoped by the range —
   // the range control lives on the Insights panel and only claims to filter
   // that panel, so these three always see the full corpus.
-  const summary = mergeContributions(contributions, { topLimit: 50, wordGraph: { maxNodes: 200 } });
+  const summary = mergeContributions(contributions, { topLimit: 50 });
   // Read straight from the .klog files rather than through the aggregate
   // cache: the Sessions tab shows the raw record stream, including the window
   // switches that captured no keystrokes and the titles the cache
@@ -135,13 +136,13 @@ function loadDashboardBase(sessionsDir: string, inputsKey: string): DashboardBas
   return base;
 }
 
-// Insights only. maxNodes: 0 skips the four force-directed graph layouts,
-// since the Graph tab reads base.summary's wordGraph fields, never this one.
+// Insights only. hubCount: 0 skips building the four hub graphs, since the
+// Graph tab reads base.summary's wordGraph fields, never this one.
 // An all-time range needs no second merge at all.
 function mergeInsights(base: DashboardBase, range: DateRange): AggregateSummary {
   return isAllTime(range)
     ? base.summary
-    : mergeContributions(base.contributions, { topLimit: 50, wordGraph: { maxNodes: 0 }, range });
+    : mergeContributions(base.contributions, { topLimit: 50, wordGraph: { hubCount: 0 }, range });
 }
 
 function insightsTotals(insights: AggregateSummary) {
