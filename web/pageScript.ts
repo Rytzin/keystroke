@@ -623,13 +623,13 @@ ${declarations}
           if (!statusEl) return;
           var zoomed = total > 0 && win.count < total;
           if (!zoomed) {
-            statusEl.innerHTML = 'Scroll to zoom &middot; drag to pan';
+            statusEl.innerHTML = 'Scroll to zoom, drag to pan';
             return;
           }
           var first = Math.round(win.start) + 1;
           var last = Math.min(total, Math.round(win.start + win.count));
           statusEl.innerHTML =
-            '#' + first + '&ndash;' + last + ' of ' + total + ' &middot; <button type="button" class="zoom-reset">Reset</button>';
+            '#' + first + '&ndash;' + last + ' of ' + total + ' <button type="button" class="zoom-reset">Reset</button>';
           var resetButton = statusEl.querySelector('.zoom-reset');
           if (resetButton) {
             resetButton.addEventListener('click', function () {
@@ -883,10 +883,9 @@ ${declarations}
 
 // Programs tab: a scrollable list rather than a bar chart, so it reuses the
 // same "container gets is-hovering, item gets is-active" idiom as
-// BAR_READOUT_SCRIPT but reveals its stats inline on the row itself instead
-// of in a separate readout strip below — every row's stats are already in
-// the DOM (rendered server-side) and just toggle opacity, so rows never
-// change height and the list never reflows under the cursor.
+// BAR_READOUT_SCRIPT, but only to highlight the row being read. Every row's
+// stats are rendered server-side and always visible: hiding them until hover
+// meant programs could only be compared one at a time.
 export const PROGRAM_LIST_SCRIPT = `
     (function () {
       var list = document.querySelector('.program-list');

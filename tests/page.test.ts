@@ -1000,7 +1000,8 @@ test('renderDashboardPage renders the range presets and date inputs inside the I
   );
   // The header row carries only the title now — the control moved into the
   // Insights panel, so it's scoped to the one tab it actually affects.
-  const header = html.match(/<div class="header-row">[\s\S]*?<\/div>/)?.[0] ?? '';
+  const header = html.match(/<header class="header-row">[\s\S]*?<\/header>/)?.[0] ?? '';
+  assert.notEqual(header, '');
   assert.doesNotMatch(header, /data-range-control/);
 
   const insightsStart = html.indexOf('data-tab="Insights"');
@@ -1070,4 +1071,48 @@ test('renderDashboardPage wraps the Insights scenes and range notice in the cont
   // should, the swap has nothing stable to target.
   assert.match(html, /<div data-range-notice>[\s\S]*?class="range-empty-notice"[\s\S]*?<\/div>/);
   assert.match(html, /<g class="chart-scenes">[\s\S]*?data-scene="words-10"[\s\S]*?<\/g>/);
+});
+
+test('the Graph tab only fades clusters while one of them is hovered, not whenever the pointer is over the svg', () => {
+  const html = renderDashboardPage(dashboardData({}));
+  assert.doesNotMatch(html, /\.graph-svg:hover \.graph-cluster/);
+  assert.match(html, /\.graph-svg:has\(\.graph-cluster:hover\) \.graph-cluster:not\(:hover\)\s*\{[^}]*opacity: 0\.35/);
+});
+
+test('the Programs tab shows every row\'s stats without needing a hover', () => {
+  const html = renderDashboardPage(dashboardData({}));
+  const statsRules = html.match(/[^{}]*\.program-stats\s*\{[^}]*\}/g) ?? [];
+  assert.ok(statsRules.length > 0);
+  for (const rule of statsRules) {
+    assert.doesNotMatch(rule, /opacity/);
+  }
+});
+
+test('hints, summaries and empty messages are plain sentences, with no middle dots or em dashes', () => {
+  const empty = renderDashboardPage(dashboardData({}));
+  const withSessions = sessionsPanel([
+    sessionFile({}),
+    sessionFile({ spans: [], activity: new Array(ACTIVITY_BUCKETS).fill(0), keyPresses: 0 }),
+  ]);
+  for (const html of [empty, withSessions]) {
+    assert.doesNotMatch(html, /&middot;/);
+    // A lone dash standing in for a missing value is allowed: it fills its element.
+    assert.doesNotMatch(html.replace(/>&mdash;</g, '><'), /&mdash;/);
+  }
+});
+
+test('the page head carries a viewport tag and an inline favicon', () => {
+  const head = renderDashboardPage(dashboardData({})).match(/<head>[\s\S]*?<\/head>/)?.[0] ?? '';
+  assert.match(head, /<meta name="viewport" content="width=device-width, initial-scale=1" \/>/);
+  // Quotes and # must be encoded, or the attribute or the URI ends early.
+  assert.match(head, /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,[^"#<>]+" \/>/);
+});
+
+test('the page has landmarks, one h1 and a heading per tab', () => {
+  const html = renderDashboardPage(dashboardData({}));
+  assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
+  const main = html.match(/<main>[\s\S]*?<\/main>/)?.[0] ?? '';
+  const headings = [...main.matchAll(/<h2\b[^>]*>([^<]*)<\/h2>/g)].map((m) => m[1]);
+  assert.deepEqual(headings, ['Insights', 'Struggle', 'Programs', 'Sessions', 'Graph']);
+  assert.match(html, /<nav aria-label="[^"]+">\s*<div class="wheel"/);
 });

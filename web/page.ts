@@ -105,7 +105,7 @@ function renderInsightsPanel(data: DashboardData): string {
       <g class="chart-scenes">${renderInsightsScenes(data)}</g>
     </svg>
     ${renderBarReadout('insights')}
-    <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>
+    <div class="zoom-status">Scroll to zoom, drag to pan</div>
     <div class="chart-controls" data-mode="words" data-topn="${DEFAULT_TOP_N}">
       <div class="segmented" role="group" aria-label="Chart data">
         <button type="button" class="segment active" data-mode-button="words">Words</button>
@@ -136,7 +136,7 @@ function renderStrugglePanel(data: DashboardData): string {
   // The filtered list is a subset of the unfiltered one, so this single guard
   // covers both scenes: if there's nothing to rank at all, neither has bars.
   if (data.struggleWords.length === 0) {
-    return `<p class="coming-soon">Not enough repeated words yet &mdash; a word needs to be typed at least twice before it can be scored.</p>`;
+    return `<p class="coming-soon">Not enough repeated words yet. A word needs to be typed at least twice before it can be scored.</p>`;
   }
   return `<svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
       ${renderPlotClipDefs(STRUGGLE_CLIP_ID)}
@@ -144,7 +144,7 @@ function renderStrugglePanel(data: DashboardData): string {
       ${renderStruggleScene('struggle-no-singles', data.struggleWordsNoSingleLetters, false)}
     </svg>
     ${renderBarReadout('struggle')}
-    <div class="zoom-status">Scroll to zoom &middot; drag to pan</div>
+    <div class="zoom-status">Scroll to zoom, drag to pan</div>
     <div class="struggle-controls">
       <label class="toggle-label">
         <input type="checkbox" class="hide-struggle-singles-checkbox" />
@@ -155,7 +155,7 @@ function renderStrugglePanel(data: DashboardData): string {
 
 function renderProgramsPanel(data: DashboardData): string {
   if (data.byProgram.length === 0) {
-    return `<p class="coming-soon">Not enough program data yet &mdash; keep typing and the apps you use will show up here.</p>`;
+    return `<p class="coming-soon">Not enough program data yet. The apps you type in will show up here.</p>`;
   }
   return renderProgramList(data.byProgram, data.programIcons ?? new Map());
 }
@@ -309,10 +309,10 @@ function renderSpanRows(file: ReadableSessionFile, sheet: SpanIconSheet, budget:
 
 function renderSessionBody(file: ReadableSessionFile, sheet: SpanIconSheet, budget: number): string {
   if (file.spans.length === 0) {
-    return `<p class="session-note">This file holds nothing but a header &mdash; the capture started and stopped without recording a single record.</p>`;
+    return `<p class="session-note">This file holds nothing but a header. The capture stopped before it recorded anything.</p>`;
   }
   if (budget <= 0) {
-    return `<p class="session-note">${file.contextSwitches.toLocaleString()} window switches recorded. The log is omitted here to keep the page small &mdash; newer captures are shown in full.</p>`;
+    return `<p class="session-note">${file.contextSwitches.toLocaleString()} window switches recorded. The log is omitted here to keep the page small. Newer captures still show theirs.</p>`;
   }
   return `
       <ul class="session-spans hide-empty">${renderSpanRows(file, sheet, budget)}</ul>
@@ -321,7 +321,7 @@ function renderSessionBody(file: ReadableSessionFile, sheet: SpanIconSheet, budg
           <input type="checkbox" class="hide-empty-spans-checkbox" checked />
           Hide windows with no keystrokes
         </label>
-        <span class="session-footer-count">${file.contextSwitches.toLocaleString()} window switches, ${file.emptySpans.toLocaleString()} of them with no keystrokes &middot; ${file.totalRecords.toLocaleString()} records in the file &middot; format v${file.formatVersion}</span>
+        <span class="session-footer-count">${file.contextSwitches.toLocaleString()} window switches, ${file.emptySpans.toLocaleString()} of them with no keystrokes. ${file.totalRecords.toLocaleString()} records in the file, format v${file.formatVersion}.</span>
       </div>`;
 }
 
@@ -369,7 +369,7 @@ function renderSessionRow(file: SessionFile, sheet: SpanIconSheet, budget: numbe
 function renderSessionsPanel(data: DashboardData): string {
   const files = data.sessions ?? [];
   if (files.length === 0) {
-    return `<p class="coming-soon">No capture files yet &mdash; run <span class="session-name">View Keystrokes.bat</span> and they will show up here.</p>`;
+    return `<p class="coming-soon">No capture files yet. Run <span class="session-name">View Keystrokes.bat</span> and they will show up here.</p>`;
   }
   const sheet = new SpanIconSheet(data.programIcons ?? new Map());
   const readable = files.filter((file): file is ReadableSessionFile => file.kind === 'ok');
@@ -389,9 +389,9 @@ function renderSessionsPanel(data: DashboardData): string {
     .join('');
   return `
     <div class="sessions-summary">
-      ${files.length.toLocaleString()} capture ${files.length === 1 ? 'file' : 'files'}
-      &middot; ${formatBytes(totalBytes)} on disk
-      &middot; ${totalKeys.toLocaleString()} key presses
+      ${files.length.toLocaleString()} capture ${files.length === 1 ? 'file' : 'files'},
+      ${formatBytes(totalBytes)} on disk,
+      ${totalKeys.toLocaleString()} key presses
     </div>
     <ul class="session-list">${rows}</ul>
     ${sheet.styleTag()}`;
@@ -795,7 +795,7 @@ function renderGraphSvg(sceneId: string, graph: HubGraph, visibleByDefault: bool
   const display = visibleByDefault ? 'block' : 'none';
   let html: string;
   if (graph.hubs.length === 0) {
-    html = `<p class="coming-soon" data-graph-scene="${sceneId}" style="display: ${display}">Not enough word data yet &mdash; keep typing and words used together will show up here.</p>`;
+    html = `<p class="coming-soon" data-graph-scene="${sceneId}" style="display: ${display}">Not enough word data yet. Words you often type together will show up here.</p>`;
   } else {
     const layout = computeHubLayout(graph);
     html = `
@@ -996,12 +996,20 @@ export function renderRangeEmptyNotice(range: RangeInfo | undefined): string {
   </div>`;
 }
 
+// The title's caret on the page background. Inlined as a data URI so the page
+// stays one self-contained response and the server needs no extra route.
+const FAVICON_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#131a2c"/><rect x="11" y="6" width="10" height="20" fill="#6e93dd"/></svg>';
+const FAVICON_HREF = `data:image/svg+xml,${encodeURIComponent(FAVICON_SVG)}`;
+
 export function renderDashboardPage(data: DashboardData): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Keystroke Dashboard</title>
+<link rel="icon" type="image/svg+xml" href="${FAVICON_HREF}" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;600&family=Fira+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -1027,6 +1035,9 @@ export function renderDashboardPage(data: DashboardData): string {
     flex-direction: column;
     background: var(--bg);
     font-family: var(--font-sans);
+    /* Equal-width digits, so figures line up down a column and don't jitter as
+       the readout changes. Monospace is kept for the title and filenames. */
+    font-variant-numeric: tabular-nums;
     color: var(--text);
     overflow: hidden;
   }
@@ -1036,7 +1047,26 @@ export function renderDashboardPage(data: DashboardData): string {
     padding: 28px 36px 20px;
     border-bottom: 1px solid var(--border);
   }
+  /* Passes the body's column layout through to the panels, which size
+     themselves with flex: 1. */
+  main {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  /* The wheel already shows the tab's name, so its heading exists only for
+     screen readers and document structure. */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .title {
+    margin: 0;
     font-family: var(--font-mono);
     font-size: 22px;
     font-weight: 600;
@@ -1051,14 +1081,6 @@ export function renderDashboardPage(data: DashboardData): string {
     margin-left: 4px;
     background: var(--primary);
     vertical-align: -0.15em;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .title::after {
-      animation: caret-blink 1.1s step-end infinite;
-    }
-  }
-  @keyframes caret-blink {
-    50% { opacity: 0; }
   }
   .range-control {
     position: fixed;
@@ -1083,7 +1105,6 @@ export function renderDashboardPage(data: DashboardData): string {
   }
   .range-input-label input[type='date'] {
     font: inherit;
-    font-family: var(--font-mono);
     font-size: 12px;
     color: var(--text);
     background: var(--surface);
@@ -1233,13 +1254,10 @@ export function renderDashboardPage(data: DashboardData): string {
     min-width: 90px;
   }
   .readout-label {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    font-size: 12px;
     color: var(--text-muted);
   }
   .readout-value {
-    font-family: var(--font-mono);
     font-size: 14px;
     color: var(--text);
   }
@@ -1287,25 +1305,23 @@ export function renderDashboardPage(data: DashboardData): string {
     align-items: center;
     justify-content: center;
     background: var(--tint);
-    font-family: var(--font-mono);
     font-size: 11px;
     color: #fff;
     text-transform: uppercase;
   }
   .program-name {
-    font-family: var(--font-mono);
     font-size: 14px;
     color: var(--text);
-    min-width: 160px;
+    /* Fixed, not a minimum: a long name wraps instead of pushing its row's
+       stats out of line with the columns above and below. */
+    flex: 0 0 200px;
+    overflow-wrap: anywhere;
   }
   @media (prefers-reduced-motion: no-preference) {
     .program-name {
       transition: color 150ms ease;
     }
     .program-icon {
-      transition: opacity 150ms ease;
-    }
-    .program-stats {
       transition: opacity 150ms ease;
     }
   }
@@ -1326,10 +1342,6 @@ export function renderDashboardPage(data: DashboardData): string {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 24px;
-    opacity: 0;
-  }
-  .program-row.is-active .program-stats {
-    opacity: 1;
   }
   .program-stat {
     display: flex;
@@ -1346,13 +1358,10 @@ export function renderDashboardPage(data: DashboardData): string {
     white-space: nowrap;
   }
   .stat-label {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    font-size: 12px;
     color: var(--text-muted);
   }
   .stat-value {
-    font-family: var(--font-mono);
     font-size: 14px;
     color: var(--text);
   }
@@ -1388,11 +1397,10 @@ export function renderDashboardPage(data: DashboardData): string {
     font-size: 11px;
     pointer-events: none;
   }
-  .graph-svg:hover .graph-cluster {
+  /* Keyed on a hovered cluster rather than on the svg, which fills the whole
+     tab: :hover on the svg faded every cluster over empty space too. */
+  .graph-svg:has(.graph-cluster:hover) .graph-cluster:not(:hover) {
     opacity: 0.35;
-  }
-  .graph-svg .graph-cluster:hover {
-    opacity: 1;
   }
   /* Hovering a satellite: every other cluster (and the hub links) goes soft,
      and the hovered word appears in .graph-tip above everything. */
@@ -1574,6 +1582,7 @@ export function renderDashboardPage(data: DashboardData): string {
     color: var(--text-muted);
   }
   .zoom-status .zoom-reset {
+    margin-left: 8px;
     border: none;
     background: transparent;
     color: var(--primary);
@@ -1654,7 +1663,6 @@ export function renderDashboardPage(data: DashboardData): string {
     min-width: 200px;
   }
   .session-date {
-    font-family: var(--font-mono);
     font-size: 13px;
     color: var(--text);
   }
@@ -1729,7 +1737,6 @@ export function renderDashboardPage(data: DashboardData): string {
   .span-time {
     flex: 0 0 auto;
     width: 42px;
-    font-family: var(--font-mono);
     color: var(--text-muted);
   }
   .session-span .program-icon {
@@ -1748,7 +1755,6 @@ export function renderDashboardPage(data: DashboardData): string {
   .span-process {
     flex: 0 0 auto;
     width: 150px;
-    font-family: var(--font-mono);
     color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1765,7 +1771,6 @@ export function renderDashboardPage(data: DashboardData): string {
   .span-keys {
     flex: 0 0 auto;
     width: 64px;
-    font-family: var(--font-mono);
     text-align: right;
     color: var(--accent);
   }
@@ -1776,11 +1781,8 @@ export function renderDashboardPage(data: DashboardData): string {
   .session-day {
     margin-top: 6px;
     padding: 4px 0;
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12px;
     color: var(--primary);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
   }
   .session-idle {
     display: flex;
@@ -1811,19 +1813,24 @@ export function renderDashboardPage(data: DashboardData): string {
 </style>
 </head>
 <body>
-  <div class="header-row">
-    <div class="title">Keystroke</div>
-  </div>
+  <header class="header-row">
+    <h1 class="title">Keystroke</h1>
+  </header>
+  <main>
   ${TABS.map(
     (tab, index) =>
       `<div class="tab-panel" data-tab="${escapeXml(tab.name)}"${index === 0 ? '' : ' style="display: none"'}>
+    <h2 class="visually-hidden">${escapeXml(tab.name)}</h2>
     ${tab.render(data)}
   </div>`,
   ).join('\n  ')}
+  </main>
+  <nav aria-label="Dashboard views">
   <div class="wheel" role="button" tabindex="0" aria-label="Click the left or right side, or press an arrow key, to spin between dashboards">
     ${renderSpokes()}
   </div>
   <div class="wheel-hint">Click either side to switch views</div>
+  </nav>
   <script>
     // Shared between the topN/mode controls and the bar-hover IIFE below:
     // switching scenes (Top N, Words/Characters, and the hide space / stop
