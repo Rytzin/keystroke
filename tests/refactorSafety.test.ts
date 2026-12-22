@@ -883,6 +883,8 @@ test('INVARIANT: chartZoomScript emits the geometry it is given', () => {
   const script = chartZoomScript({
     MARGIN_LEFT: 11,
     MARGIN_TOP: 22,
+    MARGIN_RIGHT: 33,
+    SVG_HEIGHT: 600,
     CHART_WIDTH: 333,
     CHART_HEIGHT: 444,
     BAR_GAP_RATIO: 0.55,
@@ -894,6 +896,8 @@ test('INVARIANT: chartZoomScript emits the geometry it is given', () => {
   for (const [name, value] of Object.entries({
     MARGIN_LEFT: 11,
     MARGIN_TOP: 22,
+    MARGIN_RIGHT: 33,
+    SVG_HEIGHT: 600,
     CHART_WIDTH: 333,
     CHART_HEIGHT: 444,
     BAR_GAP_RATIO: 0.55,

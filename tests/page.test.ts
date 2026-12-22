@@ -998,7 +998,7 @@ test('renderDashboardPage renders the range presets and date inputs inside the I
       range: { fromMs: null, toMs: null, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 2 },
     }),
   );
-  // The header row carries only the title now — the control moved into the
+  // The header row carries only the title and theme dots — the control moved into the
   // Insights panel, so it's scoped to the one tab it actually affects.
   const header = html.match(/<header class="header-row">[\s\S]*?<\/header>/)?.[0] ?? '';
   assert.notEqual(header, '');
@@ -1115,4 +1115,22 @@ test('the page has landmarks, one h1 and a heading per tab', () => {
   const headings = [...main.matchAll(/<h2\b[^>]*>([^<]*)<\/h2>/g)].map((m) => m[1]);
   assert.deepEqual(headings, ['Insights', 'Struggle', 'Programs', 'Sessions', 'Graph']);
   assert.match(html, /<nav aria-label="[^"]+">\s*<div class="wheel"/);
+});
+
+test('the header offers one labelled dot per theme, with the default marked as chosen', () => {
+  const html = renderDashboardPage(dashboardData({}));
+  const header = html.match(/<header class="header-row">[\s\S]*?<\/header>/)?.[0] ?? '';
+  const dots = [...header.matchAll(/data-theme-button="([^"]+)"[^>]*aria-pressed="([^"]+)"[^>]*aria-label="([^"]+)"/g)];
+  assert.deepEqual(
+    dots.map((m) => m.slice(1)),
+    [
+      ['charcoal', 'true', 'Charcoal'],
+      ['paper', 'false', 'Lined paper'],
+      ['blueprint', 'false', 'Blueprint'],
+    ],
+  );
+  // The saved choice has to apply before the body paints, or a reload flashes
+  // charcoal first.
+  const head = html.match(/<head>[\s\S]*?<\/head>/)?.[0] ?? '';
+  assert.match(head, /localStorage\.getItem\('keystroke-theme'\)/);
 });

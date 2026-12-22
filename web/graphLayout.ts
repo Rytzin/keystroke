@@ -58,7 +58,10 @@ const LABEL_PADDING = 16;
 const DOT_PADDING = 3;
 const LABEL_ROOM = 30;
 const PACK_ITERATIONS = 800;
-const PACK_PULL = 0.99;
+// Pulling harder vertically than sideways settles the clouds into a wide shape
+// that suits a browser window; an even pull made a round one with empty sides.
+const PACK_PULL_X = 0.997;
+const PACK_PULL_Y = 0.985;
 const PACK_GAP = 6;
 const PACK_SPACING = 140;
 const GOLDEN_ANGLE = 2.39996;
@@ -155,8 +158,8 @@ export function computeHubLayout(graph: HubGraph): HubLayout {
   });
   for (let iter = 0; iter < PACK_ITERATIONS; iter++) {
     for (const c of clouds) {
-      c.x *= PACK_PULL;
-      c.y *= PACK_PULL;
+      c.x *= PACK_PULL_X;
+      c.y *= PACK_PULL_Y;
     }
     for (let i = 0; i < clouds.length; i++) {
       for (let j = i + 1; j < clouds.length; j++) {

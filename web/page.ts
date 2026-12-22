@@ -7,7 +7,10 @@ import { programFoldKey } from '../viewer/programName';
 import { formatLocalDay, isAllTime } from '../viewer/dateRange';
 import { computeChartLayout, tickToY, DEFAULT_BAR_GAP_RATIO, DEFAULT_TICK_COUNT, type BarGeometry } from './chart';
 import { computeHubLayout, type HubLayout, type HubLayoutCluster } from './graphLayout';
+import { DEFAULT_THEME, THEMES, renderThemeStyles } from './themes';
 import {
+  themeRestoreScript,
+  THEME_PICKER_SCRIPT,
   wheelScript,
   chartControlsScript,
   BAR_READOUT_SCRIPT,
@@ -70,6 +73,8 @@ const LABEL_Y_OFFSET = 15;
 const CHART_GEOMETRY: ChartGeometry = {
   MARGIN_LEFT,
   MARGIN_TOP,
+  MARGIN_RIGHT,
+  SVG_HEIGHT,
   CHART_WIDTH,
   CHART_HEIGHT,
   BAR_GAP_RATIO: DEFAULT_BAR_GAP_RATIO,
@@ -233,7 +238,7 @@ function renderActivityStrip(file: ReadableSessionFile): string {
       return `<rect x="${x}" y="${(STRIP_HEIGHT - height).toFixed(2)}" width="${Math.max(1, slot - 0.4).toFixed(2)}" height="${height.toFixed(2)}" />`;
     })
     .join('');
-  return `<svg class="activity-strip" width="${STRIP_WIDTH}" height="${STRIP_HEIGHT}" viewBox="0 0 ${STRIP_WIDTH} ${STRIP_HEIGHT}" role="img" aria-label="Keystrokes over the file's span"><g class="activity-bars">${bars}</g></svg>`;
+  return `<svg class="activity-strip" width="${STRIP_WIDTH}" height="${STRIP_HEIGHT}" viewBox="0 0 ${STRIP_WIDTH} ${STRIP_HEIGHT}" preserveAspectRatio="none" role="img" aria-label="Keystrokes over the file's span"><g class="activity-bars">${bars}</g></svg>`;
 }
 
 // A program's PNG data URI is ~1.7KB and a capture holds thousands of window
@@ -996,10 +1001,19 @@ export function renderRangeEmptyNotice(range: RangeInfo | undefined): string {
   </div>`;
 }
 
+// Always marks the default as chosen: the server can't see a choice saved in
+// the browser, so THEME_PICKER_SCRIPT corrects the marks on load.
+function renderThemePicker(): string {
+  const dots = THEMES.map(
+    (theme) =>
+      `<button type="button" class="theme-dot" data-theme-button="${theme.id}" aria-pressed="${theme === DEFAULT_THEME}" aria-label="${theme.label}" title="${theme.label}" style="--swatch: ${theme.swatch}"></button>`,
+  ).join('');
+  return `<div class="theme-picker" role="group" aria-label="Colour theme">${dots}</div>`;
+}
+
 // The title's caret on the page background. Inlined as a data URI so the page
 // stays one self-contained response and the server needs no extra route.
-const FAVICON_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#131a2c"/><rect x="11" y="6" width="10" height="20" fill="#6e93dd"/></svg>';
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="${DEFAULT_THEME.tokens.surface}"/><rect x="11" y="6" width="10" height="20" fill="${DEFAULT_THEME.tokens.primary}"/></svg>`;
 const FAVICON_HREF = `data:image/svg+xml,${encodeURIComponent(FAVICON_SVG)}`;
 
 export function renderDashboardPage(data: DashboardData): string {
@@ -1013,17 +1027,10 @@ export function renderDashboardPage(data: DashboardData): string {
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;600&family=Fira+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+<script>${themeRestoreScript(THEMES.map((theme) => theme.id))}</script>
 <style>
+${renderThemeStyles()}
   :root {
-    color-scheme: dark;
-    --bg: #0b0f1a;
-    --surface: #131a2c;
-    --border: rgba(255, 255, 255, 0.1);
-    --text: #e7ecf6;
-    --text-muted: #8993ac;
-    --primary: #6e93dd;
-    --primary-strong: #3e63b0;
-    --accent: #d98e2b;
     --radius: 6px;
     --font-mono: 'Fira Code', 'Cascadia Code', Consolas, monospace;
     --font-sans: 'Fira Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -1033,7 +1040,7 @@ export function renderDashboardPage(data: DashboardData): string {
     height: 100vh;
     display: flex;
     flex-direction: column;
-    background: var(--bg);
+    background: var(--page-pattern) var(--bg);
     font-family: var(--font-sans);
     /* Equal-width digits, so figures line up down a column and don't jitter as
        the readout changes. Monospace is kept for the title and filenames. */
@@ -1082,14 +1089,50 @@ export function renderDashboardPage(data: DashboardData): string {
     background: var(--primary);
     vertical-align: -0.15em;
   }
-  .range-control {
-    position: fixed;
-    top: 90px;
-    right: 36px;
+  .theme-picker {
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 12px;
+    align-self: center;
+    margin-left: auto;
+    /* Lines the last dot up with the controls below, past its padding. */
+    margin-right: -6px;
+  }
+  /* The button is larger than the dot it draws, for an easier target. */
+  .theme-dot {
+    width: 28px;
+    height: 28px;
+    padding: 6px;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+  }
+  .theme-dot::before {
+    content: '';
+    display: block;
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    border: 1px solid var(--text-muted);
+    border-radius: 50%;
+    background: var(--swatch);
+  }
+  .theme-dot[aria-pressed='true']::before {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+  }
+  .theme-dot:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+  }
+  .range-control {
+    flex: 0 0 auto;
+    align-self: flex-end;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px 24px;
+    margin-bottom: 8px;
   }
   .range-inputs {
     display: flex;
@@ -1111,7 +1154,6 @@ export function renderDashboardPage(data: DashboardData): string {
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 4px 6px;
-    color-scheme: dark;
   }
   .range-input-label input[type='date']:focus-visible {
     outline: 2px solid var(--primary);
@@ -1154,7 +1196,8 @@ export function renderDashboardPage(data: DashboardData): string {
     justify-content: center;
     width: 100%;
     box-sizing: border-box;
-    padding: 10px 20px 170px;
+    /* The sides match the header's, so content lines up with the title. */
+    padding: 10px 36px 170px;
   }
   .tab-panel[data-tab='Graph'] {
     padding-bottom: 10px;
@@ -1169,19 +1212,18 @@ export function renderDashboardPage(data: DashboardData): string {
     border: 1px dashed var(--border);
     border-radius: var(--radius);
   }
-  svg {
-    max-width: min(1150px, 92vw);
-    max-height: 100%;
-    width: auto;
-    height: auto;
-  }
   .graph-svg {
     width: 100%;
     height: 100%;
     max-width: none;
     max-height: none;
   }
+  /* Takes all the space left in the panel; the zoom script then redraws the
+     plot to that shape. The cap stops text ballooning on very tall windows. */
   .chart-svg {
+    flex: 1 1 0;
+    width: 100%;
+    max-height: 760px;
     cursor: grab;
   }
   .chart-svg.is-panning {
@@ -1209,28 +1251,29 @@ export function renderDashboardPage(data: DashboardData): string {
   .bar {
     fill: var(--primary);
     cursor: pointer;
-    transition: fill-opacity 150ms ease;
+    transition: fill 150ms ease;
   }
   .bar-struggle {
     fill: var(--accent);
     cursor: pointer;
-    transition: fill-opacity 150ms ease;
+    transition: fill 150ms ease;
   }
   .bar-hit {
     fill: transparent;
     pointer-events: all;
     cursor: pointer;
   }
-  .chart-scene.is-hovering .bar-group:not(.is-active) .bar,
+  .chart-scene.is-hovering .bar-group:not(.is-active) .bar {
+    fill: var(--primary-dim);
+  }
   .chart-scene.is-hovering .bar-group:not(.is-active) .bar-struggle {
-    fill-opacity: 0.28;
+    fill: var(--accent-dim);
   }
   .chart-scene.is-hovering .bar-group:not(.is-active) .word-label {
     fill: var(--text-muted);
   }
   .bar-group.is-active .bar,
   .bar-group.is-active .bar-struggle {
-    fill-opacity: 1;
     stroke: var(--text);
     stroke-width: 2;
   }
@@ -1243,7 +1286,6 @@ export function renderDashboardPage(data: DashboardData): string {
     gap: 4px 32px;
     min-height: 44px;
     width: auto;
-    max-width: min(1150px, 92vw);
     margin-top: 12px;
     box-sizing: border-box;
   }
@@ -1266,7 +1308,6 @@ export function renderDashboardPage(data: DashboardData): string {
     display: flex;
     justify-content: center;
     width: 100%;
-    max-width: min(1150px, 92vw);
     box-sizing: border-box;
     margin-bottom: 8px;
   }
@@ -1274,7 +1315,6 @@ export function renderDashboardPage(data: DashboardData): string {
     flex: 1 1 auto;
     min-height: 0;
     width: 100%;
-    max-width: min(1150px, 92vw);
     overflow-y: auto;
     margin: 0;
     padding: 0;
@@ -1338,7 +1378,11 @@ export function renderDashboardPage(data: DashboardData): string {
     outline: 2px solid var(--primary);
     outline-offset: 2px;
   }
+  /* The fixed basis makes every row drop its stats below the name at the same
+     window width, instead of each row wrapping by its own content. */
   .program-stats {
+    flex: 1 1 560px;
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
     gap: 4px 24px;
@@ -1350,7 +1394,7 @@ export function renderDashboardPage(data: DashboardData): string {
     min-width: 90px;
   }
   .program-stat-wide {
-    max-width: 340px;
+    flex: 1 1 180px;
   }
   .program-stat-wide .stat-value {
     overflow: hidden;
@@ -1422,7 +1466,7 @@ export function renderDashboardPage(data: DashboardData): string {
     border-radius: 8px;
     background: var(--surface);
     box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
-    color: #fff;
+    color: var(--text);
     font-family: var(--font-sans);
     font-size: 15px;
     font-weight: 600;
@@ -1458,6 +1502,8 @@ export function renderDashboardPage(data: DashboardData): string {
   .wheel-labels {
     position: absolute;
     inset: 0;
+    width: 100%;
+    height: 100%;
     overflow: visible;
     pointer-events: none;
   }
@@ -1599,7 +1645,6 @@ export function renderDashboardPage(data: DashboardData): string {
   .sessions-summary {
     flex: 0 0 auto;
     width: 100%;
-    max-width: min(1150px, 92vw);
     box-sizing: border-box;
     padding: 0 14px 8px;
     font-size: 12px;
@@ -1609,7 +1654,6 @@ export function renderDashboardPage(data: DashboardData): string {
     flex: 1 1 auto;
     min-height: 0;
     width: 100%;
-    max-width: min(1150px, 92vw);
     overflow-y: auto;
     margin: 0;
     padding: 0;
@@ -1671,8 +1715,7 @@ export function renderDashboardPage(data: DashboardData): string {
     color: var(--text-muted);
   }
   .activity-strip {
-    flex: 0 1 auto;
-    max-width: 360px;
+    flex: 1 1 360px;
     min-width: 0;
     height: 22px;
   }
@@ -1685,10 +1728,10 @@ export function renderDashboardPage(data: DashboardData): string {
     color: var(--text-muted);
   }
   .session-file-unreadable .activity-strip-empty {
-    color: var(--accent);
+    color: var(--accent-text);
   }
   .session-figures {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
@@ -1772,7 +1815,7 @@ export function renderDashboardPage(data: DashboardData): string {
     flex: 0 0 auto;
     width: 64px;
     text-align: right;
-    color: var(--accent);
+    color: var(--accent-text);
   }
   .session-span[data-keys='0'] .span-keys {
     color: var(--text-muted);
@@ -1815,6 +1858,7 @@ export function renderDashboardPage(data: DashboardData): string {
 <body>
   <header class="header-row">
     <h1 class="title">Keystroke</h1>
+    ${renderThemePicker()}
   </header>
   <main>
   ${TABS.map(
@@ -1855,6 +1899,8 @@ export function renderDashboardPage(data: DashboardData): string {
     // and the currently selected mode/topN/filters are re-applied to
     // whichever of the freshly fetched scenes matches.
     var reloadInsightsScenes = function () {};
+
+    ${THEME_PICKER_SCRIPT}
 
     ${wheelScript(WHEEL_TABS)}
 

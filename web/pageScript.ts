@@ -4,6 +4,49 @@
 // word-graph pan/zoom feature made. Not covered by node:test; verified by
 // hand in a browser, per that same precedent.
 
+// The theme is a lasting preference, not part of the view being looked at, so
+// it lives in localStorage rather than in the URL with the tab and filters.
+const THEME_STORAGE_KEY = 'keystroke-theme';
+
+// Runs in <head>, before the body paints, so a reload doesn't flash the
+// default theme first. An unknown or unreadable value leaves the default.
+export function themeRestoreScript(themeIds: readonly string[]): string {
+  return `
+    try {
+      var savedTheme = localStorage.getItem('${THEME_STORAGE_KEY}');
+      if (${JSON.stringify(themeIds)}.indexOf(savedTheme) >= 0) {
+        document.documentElement.setAttribute('data-theme', savedTheme);
+      }
+    } catch (err) { /* storage blocked: keep the default */ }
+`;
+}
+
+export const THEME_PICKER_SCRIPT = `
+    (function () {
+      var root = document.documentElement;
+      var buttons = Array.prototype.slice.call(document.querySelectorAll('[data-theme-button]'));
+
+      function markChosen(id) {
+        buttons.forEach(function (button) {
+          button.setAttribute('aria-pressed', String(button.getAttribute('data-theme-button') === id));
+        });
+      }
+
+      buttons.forEach(function (button) {
+        button.addEventListener('click', function () {
+          var id = button.getAttribute('data-theme-button');
+          root.setAttribute('data-theme', id);
+          markChosen(id);
+          try {
+            localStorage.setItem('${THEME_STORAGE_KEY}', id);
+          } catch (err) { /* storage blocked: the choice lasts until reload */ }
+        });
+      });
+
+      var restored = root.getAttribute('data-theme');
+      if (restored) markChosen(restored);
+    })();`;
+
 export function wheelScript(tabNames: readonly string[]): string {
   return `
     (function () {
@@ -524,6 +567,9 @@ export const STRUGGLE_FILTER_SCRIPT = `
 export interface ChartGeometry {
   MARGIN_LEFT: number;
   MARGIN_TOP: number;
+  MARGIN_RIGHT: number;
+  SVG_HEIGHT: number;
+  // What the server drew with. The client widens or narrows it to the window.
   CHART_WIDTH: number;
   CHART_HEIGHT: number;
   BAR_GAP_RATIO: number;
@@ -545,6 +591,7 @@ export function chartZoomScript(geometry: ChartGeometry): string {
 ${declarations}
       // Interaction tuning, with no server-side counterpart.
       var MIN_BARS = 3;
+      var MIN_PLOT_WIDTH = 240;
       var ZOOM_FACTOR = 1.1;
       var DRAG_CLICK_THRESHOLD = 3;
 
@@ -589,6 +636,25 @@ ${declarations}
         // actually survives a scene switch; this just avoids losing the
         // in-progress zoom on the *active* scene between two wheel events.
         var windows = new WeakMap();
+        var plotWidth = CHART_WIDTH;
+
+        // Matches the drawing's shape to the space it has. The server can't
+        // know the window, so it draws at CHART_WIDTH; scaling that to fit
+        // would leave the sides empty, and stretching it would distort the
+        // text. Only the plot's width changes, so text and heights keep one
+        // scale, and each scene keeps its zoom.
+        function fitToWindow() {
+          var box = svg.getBoundingClientRect();
+          // A hidden tab has no size; the observer fires again when it's shown.
+          if (!box.width || !box.height) return;
+          var viewWidth = (SVG_HEIGHT * box.width) / box.height;
+          var next = Math.max(MIN_PLOT_WIDTH, viewWidth - MARGIN_LEFT - MARGIN_RIGHT);
+          if (Math.abs(next - plotWidth) < 0.5) return;
+          plotWidth = next;
+          svg.setAttribute('viewBox', '0 0 ' + (MARGIN_LEFT + plotWidth + MARGIN_RIGHT) + ' ' + SVG_HEIGHT);
+          svg.querySelector('defs rect').setAttribute('width', plotWidth);
+          allScenes().forEach(applyScene);
+        }
 
         function svgPoint(clientX, clientY) {
           var pt = svg.createSVGPoint();
@@ -657,7 +723,7 @@ ${declarations}
           win.count = clamp(win.count, Math.min(MIN_BARS, total), total);
           win.start = clamp(win.start, 0, Math.max(0, total - win.count));
 
-          var slotWidth = CHART_WIDTH / win.count;
+          var slotWidth = plotWidth / win.count;
           var barWidth = slotWidth * (1 - BAR_GAP_RATIO);
           var showLabels = slotWidth >= LABEL_MIN_SLOT_WIDTH;
 
@@ -722,7 +788,7 @@ ${declarations}
               line.setAttribute('class', 'gridline');
               line.setAttribute('x1', MARGIN_LEFT);
               line.setAttribute('y1', y);
-              line.setAttribute('x2', MARGIN_LEFT + CHART_WIDTH);
+              line.setAttribute('x2', MARGIN_LEFT + plotWidth);
               line.setAttribute('y2', y);
               gridlines.appendChild(line);
               var text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
@@ -777,7 +843,7 @@ ${declarations}
             event.preventDefault();
             var win = windowFor(scene);
             var point = svgPoint(event.clientX, event.clientY);
-            var frac = clamp((point.x - MARGIN_LEFT) / CHART_WIDTH, 0, 1);
+            var frac = clamp((point.x - MARGIN_LEFT) / plotWidth, 0, 1);
             var anchor = win.start + frac * win.count;
             var factor = event.deltaY < 0 ? 1 / ZOOM_FACTOR : ZOOM_FACTOR;
             var newCount = clamp(Math.round(win.count * factor), Math.min(MIN_BARS, total), total);
@@ -814,7 +880,7 @@ ${declarations}
           if (!dragMoved) return;
           var startPoint = svgPoint(dragStartClient.x, dragStartClient.y);
           var currentPoint = svgPoint(event.clientX, event.clientY);
-          var barsPerPx = dragStartWin.count / CHART_WIDTH;
+          var barsPerPx = dragStartWin.count / plotWidth;
           var deltaBars = (currentPoint.x - startPoint.x) * barsPerPx;
           var win = windowFor(scene);
           var total = sceneBars(scene).length;
@@ -868,6 +934,8 @@ ${declarations}
 
         panel.chartZoomReset = resetAll;
         resetAll();
+        fitToWindow();
+        new ResizeObserver(fitToWindow).observe(svg);
       }
 
       var panels = Array.prototype.slice.call(document.querySelectorAll('.tab-panel[data-tab="Insights"], .tab-panel[data-tab="Struggle"]'));

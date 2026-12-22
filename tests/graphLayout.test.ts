@@ -104,3 +104,10 @@ test('computeHubLayout passes hub links through and handles an empty graph', () 
   assert.deepEqual(empty.clusters, []);
   assert.ok(Number.isFinite(empty.width) && Number.isFinite(empty.height));
 });
+
+test('computeHubLayout packs clusters into a wide canvas, to suit a browser window', () => {
+  const layout = computeHubLayout(
+    hubGraph(Array.from({ length: 12 }, (_, i): [string, number, number] => [`hub${i}`, 100 - i * 5, 20 + (i % 4) * 15])),
+  );
+  assert.ok(layout.width / layout.height > 1.25, `got ${(layout.width / layout.height).toFixed(2)}`);
+});
