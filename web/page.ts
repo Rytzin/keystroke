@@ -1,5 +1,5 @@
 import type { WordCount } from '../viewer/wordStats';
-import type { StruggleWord } from '../viewer/struggleWords';
+import { MIN_OCCURRENCES, type StruggleWord } from '../viewer/struggleWords';
 import type { HubGraph } from '../viewer/wordGraph';
 import type { ProgramBreakdown } from '../viewer/aggregateViewer';
 import type { SessionFile, ReadableSessionFile } from '../viewer/sessionTimeline';
@@ -141,7 +141,7 @@ function renderStrugglePanel(data: DashboardData): string {
   // The filtered list is a subset of the unfiltered one, so this single guard
   // covers both scenes: if there's nothing to rank at all, neither has bars.
   if (data.struggleWords.length === 0) {
-    return `<p class="coming-soon">Not enough repeated words yet. A word needs to be typed at least twice before it can be scored.</p>`;
+    return `<p class="coming-soon">Not enough repeated words yet. A word needs to be typed at least ${MIN_OCCURRENCES} times before it can be scored.</p>`;
   }
   return `<svg class="chart-svg" tabindex="0" width="${SVG_WIDTH}" height="${SVG_HEIGHT}" viewBox="0 0 ${SVG_WIDTH} ${SVG_HEIGHT}">
       ${renderPlotClipDefs(STRUGGLE_CLIP_ID)}

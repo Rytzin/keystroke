@@ -10,6 +10,7 @@ import {
   formatAggregateSummary,
   type AggregateSummary,
 } from '../viewer/aggregateViewer';
+import { MIN_OCCURRENCES } from '../viewer/struggleWords';
 import { STOP_WORDS } from '../viewer/stopWords';
 import { parseDateRange } from '../viewer/dateRange';
 
@@ -188,12 +189,8 @@ test('buildAggregateSummary tallies words across sessions, ignoring the session 
       { word: 'hi', count: 2 },
       { word: 'bye', count: 1 },
     ]);
-    // "bye" only appears once, so it's below the occurrence threshold and
-    // shouldn't show up as a struggle-word candidate at all.
-    assert.deepEqual(
-      summary.struggleWords.map((w) => w.word),
-      ['hi'],
-    );
+    // Neither has been typed often enough to be ranked.
+    assert.deepEqual(summary.struggleWords, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -270,32 +267,22 @@ test('buildAggregateSummary computes struggleWords from per-word timing and back
     const SPACE = 0x0039;
     const BACKSPACE = 0x000e;
 
-    // "h" "i" <backspace> "i" <space>, twice, split across two session
-    // files — one backspace correction per occurrence.
-    const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [
-      down(H, 0),
-      down(I, 300),
-      down(BACKSPACE, 50),
-      down(I, 50),
-      down(SPACE, 50),
-    ]);
-    const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [
-      down(H, 0),
-      down(I, 300),
-      down(BACKSPACE, 50),
-      down(I, 50),
-      down(SPACE, 50),
-    ]);
+    // "h" "i" <backspace> "i" <space>, one correction each time. Each of the
+    // two files has one attempt too few on its own.
+    const attempt = [down(H, 0), down(I, 300), down(BACKSPACE, 50), down(I, 50), down(SPACE, 50)];
+    const attempts = Array.from({ length: MIN_OCCURRENCES - 1 }, () => attempt).flat();
+    const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, attempts);
+    const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, attempts);
 
     const summary = buildAggregateSummary([file1, file2]);
     assert.equal(summary.struggleWords.length, 1);
     assert.equal(summary.struggleWords[0].word, 'hi');
-    assert.equal(summary.struggleWords[0].occurrences, 2);
+    assert.equal(summary.struggleWords[0].occurrences, 2 * (MIN_OCCURRENCES - 1));
     assert.equal(summary.struggleWords[0].avgBackspaces, 1);
     // Deltas per occurrence: h->i is 300ms, then i(after backspace)->i is
     // 100ms (the 50ms backspace plus the 50ms retype, since the gap is
     // measured from the last *accepted* letter, not the backspace). Median
-    // of [300, 100, 300, 100] across both occurrences is 200.
+    // of equally many 300s and 100s is 200.
     assert.equal(summary.struggleWords[0].medianDeltaMs, 200);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -809,10 +796,7 @@ test('struggleWordsNoSingleLetters drops single-letter words without rescoring t
     const struggledD = [down(D, 10), down(G, 400), down(BACKSPACE, 10), down(SPACE, 10)];
     const easyHi = [down(H, 10), down(I, 50), down(SPACE, 10)];
     const file = writeSessionFile(dir, '20260101T000000.klog', 1000, [
-      ...struggledD,
-      ...easyHi,
-      ...struggledD,
-      ...easyHi,
+      ...Array.from({ length: MIN_OCCURRENCES }, () => [...struggledD, ...easyHi]).flat(),
     ]);
 
     const summary = buildAggregateSummary([file]);

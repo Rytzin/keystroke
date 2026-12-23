@@ -8,10 +8,10 @@ export interface StruggleWord {
   score: number;
 }
 
-// A single slow or corrected occurrence isn't evidence of anything — this
-// is the minimum number of times a word must have been typed before it's
-// eligible to be ranked.
-const MIN_OCCURRENCES = 2;
+// How often a word must have been typed before it is ranked. With only a few
+// attempts a single slip decides the score, so a low bar fills the chart with
+// words that were barely typed.
+export const MIN_OCCURRENCES = 10;
 
 // How many words a struggle chart shows.
 export const DEFAULT_STRUGGLE_LIMIT = 10;
@@ -38,6 +38,10 @@ function median(values: number[]): number {
 export function rankStruggleWords(instances: WordInstance[]): StruggleWord[] {
   const byWord = new Map<string, WordInstance[]>();
   for (const instance of instances) {
+    // Gaps around a held key measure how long it was held, not hesitation.
+    if (instance.held) {
+      continue;
+    }
     const list = byWord.get(instance.word) ?? [];
     list.push(instance);
     byWord.set(instance.word, list);
@@ -50,7 +54,9 @@ export function rankStruggleWords(instances: WordInstance[]): StruggleWord[] {
       occurrences: list.length,
       // Median, not mean: one occurrence interrupted by a real-world
       // distraction shouldn't dominate a word's struggle rating.
-      medianDeltaMs: median(list.flatMap((instance) => instance.deltas)),
+      // An occurrence with no gap counts as none, or the few "m"s that were
+      // retyped after a pause would set the figure for hundreds that weren't.
+      medianDeltaMs: median(list.flatMap((instance) => (instance.deltas.length > 0 ? instance.deltas : [0]))),
       avgBackspaces: list.reduce((sum, instance) => sum + instance.backspaceCount, 0) / list.length,
     }));
 

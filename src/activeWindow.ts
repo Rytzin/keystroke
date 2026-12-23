@@ -20,8 +20,7 @@ export const UNKNOWN_CONTEXT: WindowContext = { process: 'Unknown', title: '' };
 
 // Two contexts are the same window if both the process and the title match: a
 // title change within one app (a new tab, a different document) is a context
-// change. Used by the capture poller to decide when to write a context record,
-// and by word extraction to decide when a word can no longer continue.
+// change. Used by the capture poller to decide when to write a context record.
 export function contextsEqual(a: WindowContext, b: WindowContext): boolean {
   return a.process === b.process && a.title === b.title;
 }

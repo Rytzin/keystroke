@@ -47,6 +47,8 @@ import { parseDateRange } from '../viewer/dateRange';
 const C = 0x2e;
 const A = 0x1e;
 const T = 0x14;
+const LEFT_ALT = 0x38;
+const TAB = 0x0f;
 const D = 0x20;
 const O = 0x18;
 const G = 0x22;
@@ -792,14 +794,14 @@ test('INVARIANT: per-program word attribution survives regardless of window titl
 // struggle expectation below to match the requested limit. This is a visible
 // behaviour change, not a pure refactor — that is why it is pinned.
 test('CHARACTERIZATION (issue M18): topLimit widens the word charts but never reaches struggle words', () => {
-  // 14 distinct words, each typed twice with a distinct rhythm, so all 14 are
-  // struggle-eligible (MIN_OCCURRENCES is 2).
+  // 14 distinct words, each typed often enough and with a distinct rhythm, so
+  // all 14 are struggle-eligible (MIN_OCCURRENCES is 10).
   const wordCounts = new Map<string, number>();
   const wordInstances = [];
   for (let i = 0; i < 14; i++) {
     const word = `w${i}`;
     wordCounts.set(word, 2);
-    for (let rep = 0; rep < 2; rep++) {
+    for (let rep = 0; rep < 10; rep++) {
       wordInstances.push({
         word,
         deltas: [100 + i * 10],
@@ -1056,27 +1058,27 @@ test('INVARIANT: computeHubLayout is deterministic for identical input', () => {
 // M17 — duplicated helpers
 // ---------------------------------------------------------------------------
 
-// INVARIANT. contextsEqual (hook.ts) and sameContext (wordStats.ts) are
-// byte-identical; M17 collapses them into one export. Both call sites must keep
-// treating a title-only change as a context change.
-test('INVARIANT: a title-only change still breaks a word, as both context comparators require', () => {
-  const inbox = { process: 'chrome.exe', title: 'Inbox' };
-  const calendar = { process: 'chrome.exe', title: 'Calendar' };
+// INVARIANT. A window record never ends a word. The poller writes one up to 3 s
+// after the switch, so where it lands among the letters means nothing. Words
+// used to be cut there, which reported "al" + "gorithm" as the word "gorithm".
+// The key press that switched windows (Alt+Tab) is what ends a word.
+test('INVARIANT: a window record leaves a word whole, and Alt+Tab ends it', () => {
+  const code = { process: 'Code.exe', title: 'a.ts' };
+  const chrome = { process: 'chrome.exe', title: 'Inbox' };
 
   const instances = extractWordInstances([
-    keyDown(H, 0, { context: inbox }),
-    keyDown(I, 100, { context: inbox }),
-    // Same process, different title -> the in-progress word is abandoned.
-    keyDown(D, 200, { context: calendar }),
-    keyDown(O, 300, { context: calendar }),
-    keyDown(G, 400, { context: calendar }),
-    keyDown(SPACE, 500, { context: calendar }),
+    keyDown(H, 0, { context: code }),
+    keyDown(LEFT_ALT, 100, { context: code, alt: true }),
+    keyDown(TAB, 150, { context: code, alt: true }),
+    // Typed in the new window before the poller noticed it.
+    keyDown(D, 400, { context: code }),
+    keyDown(O, 500, { context: chrome }),
+    keyDown(G, 600, { context: chrome }),
+    keyDown(SPACE, 700, { context: chrome }),
   ]);
 
   assert.deepEqual(instances.map((i) => i.word), ['dog']);
-  // The title still governs *when* a word ends, but is no longer retained on
-  // the instance (P11) — only the process name is.
-  assert.equal(instances[0].process, calendar.process);
+  assert.equal(instances[0].process, chrome.process, 'credited to the window the record names');
   assert.equal('title' in instances[0], false, 'window titles must not be retained on word instances');
 });
 

@@ -43,7 +43,9 @@ export interface CachedFileEntry {
 //
 // 4: WordInstance carries a bare `process` instead of a full WindowContext, so
 //    window titles are no longer persisted into the cache.
-export const CACHE_VERSION = 4;
+// 5: words are no longer cut at window records or counted after a long gap,
+//    and WordInstance carries `held`.
+export const CACHE_VERSION = 5;
 
 export interface CacheData {
   version: number;

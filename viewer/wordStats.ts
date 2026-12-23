@@ -1,5 +1,4 @@
 import type { DecodedEvent } from './sessionReader';
-import { contextsEqual, type WindowContext } from '../src/activeWindow';
 import { keycodeName, isLetterKey, SPACE_KEYCODE, BACKSPACE_KEYCODE } from './keycodeNames';
 import { topNEntries } from './topN';
 
@@ -9,6 +8,10 @@ import { topNEntries } from './topN';
 // don't pollute results; any other key (Enter, digits, punctuation, arrows,
 // or a letter held with Ctrl/Alt/Win as a shortcut) abandons the
 // in-progress word instead of joining it.
+//
+// A gap longer than MAX_GAP_MS spoils the word: neither half is counted, and
+// letters are ignored until the next Space or non-letter key. Keeping the
+// second half would report the tail of a word ("ecessor") as a word.
 const MAX_GAP_MS = 2000;
 
 // One completed word, plus the raw material for judging how hard it was to
@@ -21,13 +24,15 @@ export interface WordInstance {
   deltas: number[];
   backspaceCount: number;
   // The foreground process name only — deliberately NOT the full WindowContext.
-  // The window title is needed while a word is being built (a title change ends
-  // the word, see contextsEqual) but is never read again afterwards, and
-  // these instances are persisted verbatim into sessions/.aggregate-cache.json.
-  // Keeping titles here would copy up to MAX_TITLE_BYTES of document names,
+  // These instances are persisted verbatim into sessions/.aggregate-cache.json,
+  // and keeping titles here would copy up to MAX_TITLE_BYTES of document names,
   // page titles and URLs into a second, larger file for every word ever typed —
   // data the .klog format deliberately bounds.
   process: string;
+  // Set when a letter was held long enough to auto-repeat, which is moving in
+  // a game or leaning on a key rather than typing. Left off otherwise, since
+  // one of these is cached for every word ever typed.
+  held?: true;
 }
 
 export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
@@ -36,28 +41,27 @@ export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
   let lastLetterMs: number | null = null;
   let deltas: number[] = [];
   let backspaceCount = 0;
-  // Set alongside buffer's first letter; buffer.length > 0 implies this is
-  // non-null.
-  let bufferContext: WindowContext | null = null;
+  let held = false;
+  let spoiled = false;
+  // Where the latest letter was typed. A change of window never ends a word:
+  // the poller records it up to CONTEXT_POLL_INTERVAL_MS late, so it can land
+  // anywhere in a word typed after the switch. For the same reason the latest
+  // window is the one to credit. Switching with the keyboard does end a word,
+  // because Alt and Tab are key presses.
+  let process = '';
 
   function reset(): void {
     buffer = '';
     lastLetterMs = null;
     deltas = [];
     backspaceCount = 0;
-    bufferContext = null;
+    held = false;
+    spoiled = false;
   }
 
   for (const event of events) {
     if (event.eventType !== 'down') {
       continue;
-    }
-
-    // A word can't span an app/window switch — same reasoning as a session
-    // boundary in aggregateViewer.ts, just triggered by a context change
-    // instead of a file boundary.
-    if (buffer.length > 0 && bufferContext !== null && !contextsEqual(bufferContext, event.context)) {
-      reset();
     }
 
     if (event.keycode === BACKSPACE_KEYCODE) {
@@ -77,8 +81,8 @@ export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
     }
 
     if (event.keycode === SPACE_KEYCODE) {
-      if (!event.isRepeat && buffer.length > 0 && bufferContext !== null) {
-        instances.push({ word: buffer, deltas, backspaceCount, process: bufferContext.process });
+      if (!event.isRepeat && buffer.length > 0 && !spoiled) {
+        instances.push({ word: buffer, deltas, backspaceCount, process, ...(held && { held }) });
       }
       reset();
       continue;
@@ -88,17 +92,22 @@ export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
 
     if (isPlainLetter) {
       if (event.isRepeat) {
+        held ||= buffer.length > 0;
         continue;
       }
       if (lastLetterMs !== null && event.absoluteMs - lastLetterMs >= MAX_GAP_MS) {
+        // Only if letters are still standing: with everything erased, this
+        // letter starts a word of its own.
+        spoiled ||= buffer.length > 0;
         buffer = '';
         deltas = [];
         backspaceCount = 0;
+        held = false;
       } else if (lastLetterMs !== null) {
         deltas.push(event.absoluteMs - lastLetterMs);
       }
       buffer += keycodeName(event.keycode).toLowerCase();
-      bufferContext = event.context;
+      process = event.context.process;
       lastLetterMs = event.absoluteMs;
       continue;
     }

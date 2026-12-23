@@ -35,11 +35,37 @@ test('extractWords joins letters typed close together into a word, ended by spac
   assert.deepEqual(extractWords(events), ['hi']);
 });
 
-test('extractWords starts a fresh word after a gap of 2000ms or more between letters', () => {
+test('extractWords counts neither half of a word broken by a gap of 2000ms or more', () => {
+  // "h", a long pause, "i": keeping the "i" would report the tail of a word
+  // as a word of its own ("pred" ... "ecessor").
   const events = [keyDown(H, 0), keyDown(I, 2500), keyDown(SPACE, 2600)];
-  // The 2500ms gap between h and i is >= the 2000ms limit, so "h" is
-  // discarded and only "i" survives to be terminated by the space.
-  assert.deepEqual(extractWords(events), ['i']);
+  assert.deepEqual(extractWords(events), []);
+});
+
+test('extractWords picks up again with the first whole word after a broken one', () => {
+  const broken = [keyDown(H, 0), keyDown(I, 2500)];
+  const hi = [keyDown(H, 2700), keyDown(I, 2800), keyDown(SPACE, 2900)];
+  assert.deepEqual(extractWords([...broken, keyDown(SPACE, 2600), ...hi]), ['hi']);
+  assert.deepEqual(extractWords([...broken, keyDown(DIGIT_1, 2600), ...hi]), ['hi']);
+});
+
+test('extractWords keeps a word whole when only the window title changes', () => {
+  // An editor marks its title on the first edit, so the title changes after
+  // the first letter of a word typed into a saved file.
+  const saved = { process: 'Code.exe', title: 'a.ts' };
+  const edited = { process: 'Code.exe', title: '● a.ts' };
+  const events = [
+    keyDown(H, 0, { context: saved }),
+    keyDown(I, 100, { context: edited }),
+    keyDown(SPACE, 200, { context: edited }),
+  ];
+  assert.deepEqual(extractWords(events), ['hi']);
+});
+
+test('extractWordInstances marks a word that had a letter held down', () => {
+  const held = [keyDown(H, 0), keyDown(H, 50, { isRepeat: true }), keyDown(I, 100), keyDown(SPACE, 200)];
+  const typed = [keyDown(H, 300), keyDown(I, 400), keyDown(SPACE, 500)];
+  assert.deepEqual(extractWordInstances([...held, ...typed]).map((i) => i.held ?? false), [true, false]);
 });
 
 test('extractWords treats Backspace as popping the last letter', () => {
@@ -107,17 +133,19 @@ test('extractWordInstances gives each word instance its own deltas and backspace
   ]);
 });
 
-test('extractWordInstances discards deltas and backspaces from an abandoned attempt when the gap resets the word', () => {
+test('extractWordInstances carries nothing over from a word broken by a gap', () => {
   const events = [
     keyDown(H, 0),
     keyDown(BACKSPACE, 100),
     keyDown(H, 200),
     keyDown(I, 2500),
     keyDown(SPACE, 2600),
+    keyDown(H, 2700),
+    keyDown(I, 2800),
+    keyDown(SPACE, 2900),
   ];
-  // The 2300ms gap between the second h and i exceeds MAX_GAP_MS, so "h" and
-  // its backspace are discarded — only "i" survives, with no predecessor.
-  assert.deepEqual(extractWordInstances(events), [{ word: 'i', deltas: [], backspaceCount: 0, process: CONTEXT.process }]);
+  // The broken word's backspace and timings must not leak into the next one.
+  assert.deepEqual(extractWordInstances(events), [{ word: 'hi', deltas: [100], backspaceCount: 0, process: CONTEXT.process }]);
 });
 
 test('extractWordInstances does not count a backspace against an already-empty buffer', () => {
@@ -125,16 +153,21 @@ test('extractWordInstances does not count a backspace against an already-empty b
   assert.deepEqual(extractWordInstances(events), [{ word: 'hi', deltas: [100], backspaceCount: 0, process: CONTEXT.process }]);
 });
 
-test('extractWordInstances abandons an in-progress word on a context (active window) switch', () => {
+test('extractWordInstances does not mark a word for a key held before it began', () => {
+  const events = [keyDown(B, 0, { isRepeat: true }), keyDown(H, 100), keyDown(I, 200), keyDown(SPACE, 300)];
+  assert.deepEqual(extractWordInstances(events), [{ word: 'hi', deltas: [100], backspaceCount: 0, process: CONTEXT.process }]);
+});
+
+test('extractWordInstances credits a word to the window it was finished in', () => {
+  // The window record lands mid-word because the poller runs late, not because
+  // the word was abandoned.
   const events = [
     keyDown(H, 0),
     keyDown(I, 100, { context: OTHER_CONTEXT }),
     keyDown(SPACE, 200, { context: OTHER_CONTEXT }),
   ];
-  // "h" was typed in CONTEXT, then the window switched before "i" — the
-  // in-progress word is abandoned, so only "i" survives as its own instance.
   assert.deepEqual(extractWordInstances(events), [
-    { word: 'i', deltas: [], backspaceCount: 0, process: OTHER_CONTEXT.process },
+    { word: 'hi', deltas: [100], backspaceCount: 0, process: OTHER_CONTEXT.process },
   ]);
 });
 
