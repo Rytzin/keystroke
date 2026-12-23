@@ -777,8 +777,8 @@ test('the Sessions tab marks an idle stretch between two windows', () => {
 test('the Sessions tab sends each program icon once, not once per window row', () => {
   const icon = 'data:image/png;base64,AAAABBBBCCCC';
   const panel = sessionsPanel([sessionFile({ spans: [span(), span(), span(), span()] })], new Map([['code', icon]]));
-  // Four rows, one data URI: repeating it per row is what took the panel to
-  // 3.8MB against a real capture.
+  // Four rows, one data URI: repeating it per row would make the panel
+  // several megabytes.
   assert.equal((panel.match(/class="session-span"/g) ?? []).length, 4);
   assert.equal((panel.match(new RegExp(icon, 'g')) ?? []).length, 1);
   assert.match(panel, /\.span-icon-0\{background-image/);

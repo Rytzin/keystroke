@@ -3,15 +3,13 @@ import { readFileSync } from 'node:fs';
 import { mock, test } from 'node:test';
 import type { WindowContext } from '../src/activeWindow';
 import { type ContextRecord, decodeRecord, HEADER_LENGTH } from '../src/binaryFormat';
-import { CONTEXT_POLL_INTERVAL_MS, startContextPolling } from '../src/hook';
+import { CONTEXT_POLL_INTERVAL_MS, startContextPolling } from '../src/contextPolling';
 import { ProgramPathStore } from '../src/programPaths';
 import { SessionWriter } from '../src/sessionWriter';
 import { tempDir } from './helpers';
 
-// startContextPolling is tested in isolation, with an injected reader and
-// mocked timers, rather than through startCapture — startCapture also wires
-// up the real native uiohook keyboard hook, which isn't safe to exercise in
-// a headless test environment.
+// Never import hook.ts here: it loads the native keyboard hook, which crashes
+// on a Linux machine with no display.
 
 function readContextRecords(filePath: string): ContextRecord[] {
   const buf = readFileSync(filePath);

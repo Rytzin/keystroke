@@ -57,9 +57,7 @@ test('buildCachedAggregateSummary persists a cache entry for every session file'
   const cachePath = defaultCachePath(dir);
   assert.ok(existsSync(cachePath), 'expected a cache file to be written');
   const cache = loadCacheFile(cachePath);
-  // Every file is cacheable now: invalidation is by (size, mtimeMs), which
-  // an append always trips, so the newest file no longer needs a blanket
-  // "never cache this one" rule that made it re-decode on every page load.
+  // Including the newest: an append changes its size, so it can't go stale.
   assert.deepEqual(Object.keys(cache.files).sort(), ['20260101T000000.klog', '20260102T000000.klog']);
 });
 
@@ -122,10 +120,8 @@ test('buildCachedAggregateSummary serves the newest file from cache when its siz
   });
 
   const summary = buildCachedAggregateSummary(dir);
-  // Previously the newest file was excluded from the cache unconditionally,
-  // which meant re-decoding the largest file on every render even when
-  // capture was stopped. A matching (size, mtimeMs) signature is now trusted
-  // for it like any other file.
+  // While capture is stopped the newest file doesn't change either, and it can
+  // be the largest one.
   assert.ok(
     summary.words.all.top.some((w) => w.word === 'bogus' && w.count === 999),
     'expected the planted cache entry to be used for the newest file',

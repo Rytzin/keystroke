@@ -142,8 +142,7 @@ test('extraction availability follows PowerShell, not the platform name', () => 
     return;
   }
   // Elsewhere (WSL included) it depends on whether powershell.exe is reachable.
-  // The point of the change is that "not win32" alone no longer means "no icons":
-  // when a command IS found, a batch must be attempted rather than refused.
+  // When it is, icons must be extracted there too.
   if (command !== null) {
     assert.doesNotThrow(() => extractIconsWithPowerShell(new Map([['nope.exe', 'C:\\nope.exe']]), command));
   }

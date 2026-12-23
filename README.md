@@ -179,20 +179,22 @@ When a key is pressed, the program only adds it to a list in memory. That list i
 
 Reading months of recordings every time would be slow, so the results for each file are saved and only worked out again if that file changes. An old recording never changes, so it's only read once. The cost is a second file with my words in it, and a version number I have to bump whenever the saved results change shape.
 
-### No build step
+### No build step to run
 
-The TypeScript runs directly through `tsx`, and the dashboard is sent as a single page with no framework. There's nothing to compile, so what's in the repo is exactly what runs. The cost is that the scripts running in the browser are written as plain strings, so TypeScript can't check them, and some of the chart maths has to be written twice.
+The TypeScript runs directly through `tsx`, so there's nothing to compile first and what's in the repo is what runs. The dashboard's browser code is TypeScript too. The server bundles it with esbuild when it starts and puts it straight into the page, which has no framework. This way the browser and the server share the same chart maths and types. The cost is one more dependency.
 
 ## Testing
 
 ```sh
-npm test
+npm test             # unit tests
+npm run test:e2e     # the dashboard in a real browser (needs Chrome)
 npm run typecheck
+npm run lint
 ```
 
-There are 344 tests using Node's built-in test runner. They cover the file format, how words are put together, the struggle scores, the cache, the graph layout and the page itself, and they run on any operating system.
+The unit tests use Node's built-in test runner. They cover the file format, how words are put together, the struggle scores, the cache, the graph layout and the page itself, and they run on any operating system. The browser tests use Playwright to click through each tab, on a made-up recording. GitHub Actions is set up to run all of it on Linux, and everything but the browser tests on Windows as well.
 
-The keyboard hook and the code that starts everything up aren't covered, because they need a real keyboard on a real Windows machine. The same goes for the scripts that run in the browser. I check all of those by hand.
+The keyboard hook and the code that starts everything up aren't covered, because they need a real keyboard on a real Windows machine. I check those by hand.
 
 ## Limitations
 
