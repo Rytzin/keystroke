@@ -647,7 +647,7 @@ function fallbackHue(name: string): number {
   return Math.abs(hash) % 360;
 }
 
-// The real Windows icon when we have one, otherwise a tinted initial. Both
+// The program's icon when we have one, otherwise a tinted initial. Both
 // occupy the same box, so the name column stays aligned either way.
 function renderProgramIcon(program: ProgramBreakdown, icon: string | undefined): string {
   if (icon) {

@@ -130,7 +130,7 @@ export function extractIconsWithPowerShell(
   return icons;
 }
 
-function toDataUri(png: Buffer): string {
+export function toDataUri(png: Buffer): string {
   return `data:image/png;base64,${png.toString('base64')}`;
 }
 

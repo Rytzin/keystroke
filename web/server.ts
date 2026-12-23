@@ -7,6 +7,7 @@ import { listSessionFiles, mergeContributions, type AggregateSummary, type FileC
 import { programPathsFile } from '../src/programPaths';
 import { keycodeName } from '../viewer/keycodeNames';
 import { renderDashboardPage, renderInsightsScenes, renderRangeEmptyNotice, type RangeInfo } from './page';
+import { withBundledIcons } from '../viewer/bundledIcons';
 import { resolveProgramIcons } from '../viewer/programIcon';
 import { readSessionTimelines, type SessionFile } from '../viewer/sessionTimeline';
 import { programFoldKey } from '../viewer/programName';
@@ -127,10 +128,11 @@ function loadDashboardBase(sessionsDir: string, inputsKey: string): DashboardBas
   // never costs an extraction. The Sessions tab widens this beyond
   // byProgram: a program can appear in a capture file's window log having
   // never been typed in, and it still needs its icon.
-  const programIcons = resolveProgramIcons(sessionsDir, [
+  const shownPrograms = [
     ...summary.byProgram.map((p) => programFoldKey(p.process)),
     ...sessions.flatMap((file) => (file.kind === 'ok' ? file.foldKeys : [])),
-  ]);
+  ];
+  const programIcons = withBundledIcons(resolveProgramIcons(sessionsDir, shownPrograms), shownPrograms);
   const base: DashboardBase = { contributions, summary, sessions, corpusFromMs, corpusToMs, programIcons };
   baseMemo = { key, base };
   return base;
