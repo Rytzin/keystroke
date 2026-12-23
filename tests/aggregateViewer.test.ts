@@ -1,16 +1,46 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
-import { join, basename } from 'node:path';
-import { type KeyEventRecord } from '../src/binaryFormat';
+import { basename, join } from 'node:path';
+import { test } from 'node:test';
+import type { KeyEventRecord } from '../src/binaryFormat';
+import {
+  type AggregateSummary,
+  buildAggregateSummary,
+  formatAggregateSummary,
+  mergeContributions,
+} from '../viewer/aggregateViewer';
+import { parseDateRange } from '../viewer/dateRange';
 import type { FileContribution } from '../viewer/fileContribution';
 import { listSessionFiles } from '../viewer/sessionFiles';
-import { buildAggregateSummary, formatAggregateSummary, mergeContributions, type AggregateSummary } from '../viewer/aggregateViewer';
+import { STOP_WORDS } from '../viewer/stopWords';
 import { MIN_OCCURRENCES } from '../viewer/struggleWords';
 import { mapWordViews } from '../viewer/wordFilters';
-import { STOP_WORDS } from '../viewer/stopWords';
-import { parseDateRange } from '../viewer/dateRange';
-import { A, B, BACKSPACE, C, D, E, F, G, H, I, J, K, M, O, P, Q, SPACE, T, U, X, Y, down, tempDir, writeSessionFile } from './helpers';
+import {
+  A,
+  B,
+  BACKSPACE,
+  C,
+  D,
+  down,
+  E,
+  F,
+  G,
+  H,
+  I,
+  J,
+  K,
+  M,
+  O,
+  P,
+  Q,
+  SPACE,
+  T,
+  tempDir,
+  U,
+  writeSessionFile,
+  X,
+  Y,
+} from './helpers';
 
 const EMPTY = { total: 0, distinct: 0, top: [] };
 
@@ -81,12 +111,7 @@ test('buildAggregateSummary combines counts, date range, and top keys across ses
 test('buildAggregateSummary excludes the space key from topKeycodesNoSpace but not topKeycodes', () => {
   const dir = tempDir();
 
-  const file = writeSessionFile(dir, '20260101T000000.klog', 1000, [
-    down(SPACE),
-    down(SPACE),
-    down(SPACE),
-    down(A),
-  ]);
+  const file = writeSessionFile(dir, '20260101T000000.klog', 1000, [down(SPACE), down(SPACE), down(SPACE), down(A)]);
 
   const summary = buildAggregateSummary([file]);
   assert.deepEqual(summary.keys.all.top[0], { keycode: SPACE, count: 3 });
@@ -134,21 +159,12 @@ test('buildAggregateSummary computes a wordGraph, never linking words across a s
   // so any adjacency between them shows up as a hub link. If the two
   // files' word instances were concatenated before counting edges,
   // "fox|quick" would wrongly appear, since they'd look adjacent.
-  const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [
-    ...word([Q, U, I, C, K]),
-    ...word([C, A, T]),
-  ]);
-  const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [
-    ...word([F, O, X]),
-    ...word([J, U, M, P]),
-  ]);
+  const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [...word([Q, U, I, C, K]), ...word([C, A, T])]);
+  const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [...word([F, O, X]), ...word([J, U, M, P])]);
 
   const summary = buildAggregateSummary([file1, file2], { wordGraph: { hubCount: 4, minLinkWeight: 1 } });
   assert.deepEqual(summary.wordGraphs.all.hubs.map((h) => h.word).sort(), ['cat', 'fox', 'jump', 'quick']);
-  assert.deepEqual(
-    summary.wordGraphs.all.links.map((l) => `${l.a}|${l.b}`).sort(),
-    ['cat|quick', 'fox|jump'],
-  );
+  assert.deepEqual(summary.wordGraphs.all.links.map((l) => `${l.a}|${l.b}`).sort(), ['cat|quick', 'fox|jump']);
 });
 
 test('buildAggregateSummary computes struggleWords from per-word timing and backspace data across sessions', () => {
@@ -291,23 +307,26 @@ test('buildAggregateSummary computes a wordGraphNoStopWords that drops stop-word
   // The regular wordGraph is unaffected — "the" still appears there since
   // it's real typed data, and fox/dog are still only linked to "the".
   assert.ok(summary.wordGraphs.all.hubs.some((h) => h.word === 'the'));
-  assert.equal(summary.wordGraphs.all.links.some((l) => l.a === 'dog' && l.b === 'fox'), false);
+  assert.equal(
+    summary.wordGraphs.all.links.some((l) => l.a === 'dog' && l.b === 'fox'),
+    false,
+  );
 });
 
 test('buildAggregateSummary computes a byProgram breakdown of key presses and top words per active process', () => {
   const dir = tempDir();
 
-    const filePath = writeSessionFile(dir, '20260101T000000.klog', 1000, [
-      { process: 'chrome.exe', title: 'Tab', deltaMs: 0 },
-      down(H, 0),
-      down(I, 100),
-      down(SPACE, 100), // "hi" typed in chrome.exe
-      { process: 'code.exe', title: 'main.ts', deltaMs: 0 },
-      down(B, 0),
-      down(Y, 100),
-      down(E, 100),
-      down(SPACE, 100), // "bye" typed in code.exe
-    ]);
+  const filePath = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+    { process: 'chrome.exe', title: 'Tab', deltaMs: 0 },
+    down(H, 0),
+    down(I, 100),
+    down(SPACE, 100), // "hi" typed in chrome.exe
+    { process: 'code.exe', title: 'main.ts', deltaMs: 0 },
+    down(B, 0),
+    down(Y, 100),
+    down(E, 100),
+    down(SPACE, 100), // "bye" typed in code.exe
+  ]);
 
   const summary = buildAggregateSummary([filePath]);
   assert.equal(summary.byProgram.length, 2);
@@ -321,10 +340,10 @@ test('buildAggregateSummary computes a byProgram breakdown of key presses and to
 
 test('buildAggregateSummary strips a trailing .exe from displayed program names', () => {
   const dir = tempDir();
-    const filePath = writeSessionFile(dir, '20260101T000000.klog', 1000, [
-      { process: 'chrome.exe', title: 'Tab', deltaMs: 0 },
-      down(0x23, 0),
-    ]);
+  const filePath = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+    { process: 'chrome.exe', title: 'Tab', deltaMs: 0 },
+    down(0x23, 0),
+  ]);
 
   const summary = buildAggregateSummary([filePath]);
   assert.deepEqual(
@@ -340,19 +359,19 @@ test('buildAggregateSummary folds case-variant program names into a single entry
   // extraction per file), so each file types its own complete word — the
   // point here is that the two files' *process names* differ only by
   // case, not that a word spans them.
-    const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [
-      { process: 'Chrome.exe', title: 'Tab', deltaMs: 0 },
-      down(H, 0), // absoluteMs 1000
-      down(I, 100), // absoluteMs 1100
-      down(SPACE, 100), // completes "hi" — absoluteMs 1200
-    ]);
-    const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [
-      { process: 'chrome.exe', title: 'Tab', deltaMs: 0 },
-      down(B, 0), // absoluteMs 2000
-      down(Y, 100), // absoluteMs 2100
-      down(E, 100), // absoluteMs 2200
-      down(SPACE, 100), // completes "bye" — absoluteMs 2300
-    ]);
+  const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [
+    { process: 'Chrome.exe', title: 'Tab', deltaMs: 0 },
+    down(H, 0), // absoluteMs 1000
+    down(I, 100), // absoluteMs 1100
+    down(SPACE, 100), // completes "hi" — absoluteMs 1200
+  ]);
+  const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [
+    { process: 'chrome.exe', title: 'Tab', deltaMs: 0 },
+    down(B, 0), // absoluteMs 2000
+    down(Y, 100), // absoluteMs 2100
+    down(E, 100), // absoluteMs 2200
+    down(SPACE, 100), // completes "bye" — absoluteMs 2300
+  ]);
 
   const summary = buildAggregateSummary([file1, file2]);
   assert.equal(summary.byProgram.length, 1);
@@ -557,7 +576,9 @@ test('buildAggregateSummary throws for a corrupt file it was asked for by name',
 
 test('topLimit does not apply to struggle words, which always list ten', () => {
   const words = Array.from({ length: 14 }, (_, i) => [A + (i % 7), Q + Math.floor(i / 7), SPACE]);
-  const events = Array.from({ length: MIN_OCCURRENCES }, () => words.flat().map((keycode) => down(keycode, 100))).flat();
+  const events = Array.from({ length: MIN_OCCURRENCES }, () =>
+    words.flat().map((keycode) => down(keycode, 100)),
+  ).flat();
   const summary = buildAggregateSummary([writeSessionFile(tempDir(), 'a.klog', 1000, events)], { topLimit: 14 });
   assert.equal(summary.words.all.top.length, 14);
   assert.equal(summary.struggleWords.all.length, 10);

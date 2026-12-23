@@ -1,5 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { programDisplayName, programFoldKey } from '../viewer/programName';
 
 test('programDisplayName strips a trailing .exe case-insensitively', () => {

@@ -99,10 +99,17 @@ export function computeHubLayout(graph: HubGraph): HubLayout {
 
     const nodes = hub.satellites.map((s, i) => {
       const radius = SAT_MIN_RADIUS + SAT_RADIUS_RANGE * Math.sqrt(s.count / maxSatCount);
-      const reach = spread * Math.pow(1 - Math.sqrt(s.weight / maxWeight), DISTANCE_CURVE) * range(JITTER_MIN, JITTER_MAX);
+      const reach = spread * (1 - Math.sqrt(s.weight / maxWeight)) ** DISTANCE_CURVE * range(JITTER_MIN, JITTER_MAX);
       const target = Math.max(hubRadius + INNER_GAP + reach, hubRadius + radius + INNER_GAP);
       const angle = range(0, 2 * Math.PI);
-      return { ...s, radius, target, labelled: i < LABELLED_PER_HUB, dx: target * Math.cos(angle), dy: target * Math.sin(angle) };
+      return {
+        ...s,
+        radius,
+        target,
+        labelled: i < LABELLED_PER_HUB,
+        dx: target * Math.cos(angle),
+        dy: target * Math.sin(angle),
+      };
     });
 
     for (let iter = 0; iter < RELAX_ITERATIONS; iter++) {
@@ -181,7 +188,8 @@ export function computeHubLayout(graph: HubGraph): HubLayout {
   }
 
   // 3. Translate onto a canvas that fits everything (never rescale).
-  if (clouds.length === 0) return { clusters: [], links: [...graph.links], width: 2 * HUB_MARGIN, height: 2 * HUB_MARGIN };
+  if (clouds.length === 0)
+    return { clusters: [], links: [...graph.links], width: 2 * HUB_MARGIN, height: 2 * HUB_MARGIN };
   const minX = Math.min(...clouds.map((c) => c.x - c.extent));
   const minY = Math.min(...clouds.map((c) => c.y - c.extent));
   const maxX = Math.max(...clouds.map((c) => c.x + c.extent));

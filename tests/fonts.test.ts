@@ -1,5 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { loadFontFaceCss } from '../web/fonts';
 import { buildDashboardHtml } from '../web/server';
 import { tempDir } from './helpers';
@@ -11,7 +11,9 @@ function withEmptyDir(run: (dir: string) => void): void {
 
 test('every bundled font face is embedded as real WOFF2 data', () => {
   const css = loadFontFaceCss();
-  const faces = [...css.matchAll(/font-family: '([^']+)'; font-style: normal; font-weight: (\d+);.*?base64,([^)]+)\)/g)];
+  const faces = [
+    ...css.matchAll(/font-family: '([^']+)'; font-style: normal; font-weight: (\d+);.*?base64,([^)]+)\)/g),
+  ];
 
   assert.deepEqual(
     faces.map(([, family, weight]) => `${family} ${weight}`),
@@ -34,8 +36,9 @@ test('the served dashboard embeds its fonts and refers to no outside address', (
     const html = buildDashboardHtml(dir);
 
     assert.ok(html.includes(loadFontFaceCss()));
-    const urls = (html.match(/(?:https?:)?\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+[^\s"'<>)]*/gi) ?? [])
-      .filter((url) => !url.startsWith('http://www.w3.org/'));
+    const urls = (html.match(/(?:https?:)?\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+[^\s"'<>)]*/gi) ?? []).filter(
+      (url) => !url.startsWith('http://www.w3.org/'),
+    );
     assert.deepEqual(urls, []);
   });
 });

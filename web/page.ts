@@ -4,11 +4,11 @@ import type { PageAssets } from './assets';
 import { escapeXml } from './html';
 import type { ProgramIcons } from './programIcons';
 import { renderGraphTab } from './tabs/graph';
-import { renderInsightsTab, type InsightsData, type RangeInfo } from './tabs/insights';
+import { type InsightsData, type RangeInfo, renderInsightsTab } from './tabs/insights';
 import { renderProgramsTab } from './tabs/programs';
 import { renderSessionsTab } from './tabs/sessions';
 import { renderStruggleTab } from './tabs/struggle';
-import { DEFAULT_THEME, THEMES, renderThemeStyles } from './themes';
+import { DEFAULT_THEME, renderThemeStyles, THEMES } from './themes';
 import { renderWheel } from './wheel';
 
 export interface DashboardData extends Pick<AggregateSummary, 'struggleWords' | 'wordGraphs' | 'byProgram'> {
@@ -49,7 +49,10 @@ const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"
 
 export function renderDashboardPage(data: DashboardData, assets: PageAssets): string {
   const panels = TABS.map(
-    (tab, index) => `<div class="tab-panel" data-tab="${escapeXml(tab.name)}"${index === 0 ? '' : ' style="display: none"'}>
+    (
+      tab,
+      index,
+    ) => `<div class="tab-panel" data-tab="${escapeXml(tab.name)}"${index === 0 ? '' : ' style="display: none"'}>
     <h2 class="visually-hidden">${escapeXml(tab.name)}</h2>
     ${tab.render(data)}
   </div>`,

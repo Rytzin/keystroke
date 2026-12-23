@@ -1,22 +1,25 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { test } from 'node:test';
+import {
+  buildCachedAggregateSummary,
+  CACHE_VERSION,
+  defaultCachePath,
+  loadCachedContributions,
+  loadCacheFile,
+  type SerializedContribution,
+  saveCacheFile,
+} from '../viewer/aggregateCache';
 import { buildAggregateSummary, mergeContributions } from '../viewer/aggregateViewer';
-import { computeFileContribution, MAP_METRICS } from '../viewer/fileContribution';
 import { parseDateRange } from '../viewer/dateRange';
-import { buildCachedAggregateSummary, loadCachedContributions, defaultCachePath, loadCacheFile, saveCacheFile, CACHE_VERSION, type SerializedContribution } from '../viewer/aggregateCache';
-import { B, E, H, I, SPACE, Y, down, tempDir, writeSessionFile, writeTwoSessions } from './helpers';
-
+import { computeFileContribution, MAP_METRICS } from '../viewer/fileContribution';
+import { B, down, E, H, I, SPACE, tempDir, writeSessionFile, writeTwoSessions, Y } from './helpers';
 
 // file1 ("hi ") always sorts before file2 ("bye ") by filename, so file2 is
 // always the most-recently-modified ("hot") file in these tests.
 function writeTwoFiles(dir: string): { file1: string; file2: string } {
-  const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [
-    down(H, 0),
-    down(I, 100),
-    down(SPACE, 100),
-  ]);
+  const file1 = writeSessionFile(dir, '20260101T000000.klog', 1000, [down(H, 0), down(I, 100), down(SPACE, 100)]);
   const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, [
     down(B, 0),
     down(Y, 100),
@@ -156,7 +159,7 @@ test('buildCachedAggregateSummary recomputes the newest file when it has grown s
 
 test('buildCachedAggregateSummary detects a genuinely changed non-hot file and recomputes it', () => {
   const dir = tempDir();
-  const { file1 } = writeTwoFiles(dir);
+  writeTwoFiles(dir);
   const first = buildCachedAggregateSummary(dir);
   assert.ok(first.words.all.top.some((w) => w.word === 'hi'));
 
@@ -234,10 +237,10 @@ test('buildCachedAggregateSummary prunes cache entries for session files that no
   const dir = tempDir();
   const { file1 } = writeTwoFiles(dir);
   buildCachedAggregateSummary(dir);
-  assert.deepEqual(
-    Object.keys(loadCacheFile(defaultCachePath(dir)).files).sort(),
-    ['20260101T000000.klog', '20260102T000000.klog'],
-  );
+  assert.deepEqual(Object.keys(loadCacheFile(defaultCachePath(dir)).files).sort(), [
+    '20260101T000000.klog',
+    '20260102T000000.klog',
+  ]);
 
   rmSync(file1);
   // file2 remains and is itself cacheable now; what matters is that the
@@ -246,14 +249,14 @@ test('buildCachedAggregateSummary prunes cache entries for session files that no
   assert.deepEqual(Object.keys(loadCacheFile(defaultCachePath(dir)).files), ['20260102T000000.klog']);
 });
 
-test('buildCachedAggregateSummary preserves a program\'s last-used timestamp across a cache round-trip', () => {
+test("buildCachedAggregateSummary preserves a program's last-used timestamp across a cache round-trip", () => {
   const dir = tempDir();
-    const filePath = writeSessionFile(dir, '20260101T000000.klog', 1000, [
-      { process: 'chrome.exe', title: 'Tab', deltaMs: 0 },
-      down(H, 0),
-      down(I, 100),
-      down(SPACE, 100),
-    ]);
+  writeSessionFile(dir, '20260101T000000.klog', 1000, [
+    { process: 'chrome.exe', title: 'Tab', deltaMs: 0 },
+    down(H, 0),
+    down(I, 100),
+    down(SPACE, 100),
+  ]);
   // A second, later-named file so the one above is never the "hot" file
   // and actually gets persisted to (and later read back from) the cache.
   writeSessionFile(dir, '20260102T000000.klog', 2000, [down(B, 0), down(Y, 100), down(E, 100), down(SPACE, 100)]);
@@ -275,12 +278,7 @@ test('buildCachedAggregateSummary preserves a program\'s last-used timestamp acr
 // this fails because a map was added or removed, bump CACHE_VERSION too.
 test('CACHE_VERSION goes with these cached maps', () => {
   assert.equal(CACHE_VERSION, 6);
-  assert.deepEqual(Object.keys(MAP_METRICS), [
-    'keycodeCounts',
-    'wordCounts',
-    'programKeyPresses',
-    'programLastUsedMs',
-  ]);
+  assert.deepEqual(Object.keys(MAP_METRICS), ['keycodeCounts', 'wordCounts', 'programKeyPresses', 'programLastUsedMs']);
 });
 
 test('a date range filters the summary, but every file is still cached', () => {
@@ -361,7 +359,10 @@ test('a cache that cannot be written costs nothing but time', () => {
   // A directory in the cache file's place makes every write to it fail.
   mkdirSync(join(defaultCachePath(dir), 'in-the-way'), { recursive: true });
   assert.equal(buildCachedAggregateSummary(dir).sessionCount, 2);
-  assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith('.tmp')), []);
+  assert.deepEqual(
+    readdirSync(dir).filter((name) => name.endsWith('.tmp')),
+    [],
+  );
 });
 
 test('a cache of the right version but the wrong shape is rebuilt', () => {

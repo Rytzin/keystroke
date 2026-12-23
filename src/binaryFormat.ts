@@ -1,4 +1,4 @@
-import { encodeVarint, decodeVarint } from './varint';
+import { decodeVarint, encodeVarint } from './varint';
 
 const MAGIC_BYTES = Buffer.from('KLG', 'ascii');
 export const FORMAT_VERSION = 2;

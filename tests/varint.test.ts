@@ -1,6 +1,6 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeVarint, decodeVarint } from '../src/varint';
+import { test } from 'node:test';
+import { decodeVarint, encodeVarint } from '../src/varint';
 
 test('encodes and decodes single-byte values', () => {
   for (const value of [0, 1, 127]) {

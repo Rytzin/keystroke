@@ -1,13 +1,13 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { test } from 'node:test';
 import {
-  ProgramPathStore,
-  readProgramPaths,
   backfillRunningPrograms,
   listRunningPrograms,
   PROGRAM_PATHS_FILENAME,
+  ProgramPathStore,
+  readProgramPaths,
 } from '../src/programPaths';
 import { tempDir } from './helpers';
 
@@ -68,7 +68,10 @@ test('a corrupt paths file loads as empty rather than throwing', () => {
 
 test('a paths file holding non-string values drops just those entries', () => {
   const dir = tempDir();
-  writeFileSync(join(dir, PROGRAM_PATHS_FILENAME), JSON.stringify({ 'a.exe': 'C:\\a.exe', 'b.exe': 42, 'c.exe': null }));
+  writeFileSync(
+    join(dir, PROGRAM_PATHS_FILENAME),
+    JSON.stringify({ 'a.exe': 'C:\\a.exe', 'b.exe': 42, 'c.exe': null }),
+  );
 
   assert.deepEqual(new ProgramPathStore(dir).entries(), { 'a.exe': 'C:\\a.exe' });
 });

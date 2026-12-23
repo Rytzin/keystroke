@@ -18,8 +18,7 @@ export interface DayRange {
 
 export function presetRange(preset: RangePreset, now: Date): DayRange {
   const today = formatLocalDay(now.getTime());
-  const since = (day: number) =>
-    formatLocalDay(new Date(now.getFullYear(), now.getMonth(), day).getTime());
+  const since = (day: number) => formatLocalDay(new Date(now.getFullYear(), now.getMonth(), day).getTime());
   switch (preset) {
     case 'all':
       return { from: '', to: '' };

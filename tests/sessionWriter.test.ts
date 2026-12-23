@@ -1,9 +1,9 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { decodeEvent, decodeHeader } from '../src/binaryFormat';
 import { SessionWriter } from '../src/sessionWriter';
-import { decodeHeader, decodeEvent } from '../src/binaryFormat';
-import { readSessionTimeline, type ReadableSessionFile } from '../viewer/sessionTimeline';
+import { type ReadableSessionFile, readSessionTimeline } from '../viewer/sessionTimeline';
 import { A, down, tempDir } from './helpers';
 
 function makeFakeClock(startNs: bigint, stepNs: bigint) {
@@ -56,10 +56,7 @@ test('auto-flushes after 50 buffered events without an explicit flush call', () 
 test('throws when recordEvent is called before start', () => {
   const dir = tempDir();
   const writer = new SessionWriter(dir);
-  assert.throws(
-    () => writer.recordEvent(down(A)),
-    /SessionWriter has not been started or has been stopped/,
-  );
+  assert.throws(() => writer.recordEvent(down(A)), /SessionWriter has not been started or has been stopped/);
 });
 
 test('throws when recordEvent is called after stop', () => {
@@ -68,10 +65,7 @@ test('throws when recordEvent is called after stop', () => {
   const writer = new SessionWriter(dir, clock);
   writer.start();
   writer.stop();
-  assert.throws(
-    () => writer.recordEvent(down(A)),
-    /SessionWriter has not been started or has been stopped/,
-  );
+  assert.throws(() => writer.recordEvent(down(A)), /SessionWriter has not been started or has been stopped/);
 });
 
 test('fractions of a millisecond carry over, so a long session does not lose time', () => {

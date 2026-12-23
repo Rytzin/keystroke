@@ -1,12 +1,12 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { statSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { programPathsFile } from '../src/programPaths';
 import { loadCachedContributions } from '../viewer/aggregateCache';
-import { mergeContributions, type AggregateSummary } from '../viewer/aggregateViewer';
+import { type AggregateSummary, mergeContributions } from '../viewer/aggregateViewer';
 import { withBundledIcons } from '../viewer/bundledIcons';
-import { ALL_TIME, isAllTime, parseDateRange, type DateRange } from '../viewer/dateRange';
+import { ALL_TIME, type DateRange, isAllTime, parseDateRange } from '../viewer/dateRange';
 import type { FileContribution } from '../viewer/fileContribution';
 import { resolveProgramIcons } from '../viewer/programIcon';
 import { programFoldKey } from '../viewer/programName';
@@ -15,7 +15,7 @@ import { readSessionTimelines, type SessionFile } from '../viewer/sessionTimelin
 import { loadPageAssets } from './assets';
 import { LruCache } from './lruCache';
 import { renderDashboardPage } from './page';
-import { insightsData, renderInsightsUpdate, type InsightsData, type RangeInfo } from './tabs/insights';
+import { type InsightsData, insightsData, type RangeInfo, renderInsightsUpdate } from './tabs/insights';
 
 const DEFAULT_PORT = 5347;
 const TOP_LIMIT = 50;

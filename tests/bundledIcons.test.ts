@@ -1,14 +1,15 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { test } from 'node:test';
 import { withBundledIcons } from '../viewer/bundledIcons';
 import { tempDir } from './helpers';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function decode(dataUri: string | undefined): Buffer {
-  assert.ok(dataUri !== undefined && dataUri.startsWith('data:image/png;base64,'));
+  assert.ok(dataUri);
+  assert.match(dataUri, /^data:image\/png;base64,/);
   return Buffer.from(dataUri.slice('data:image/png;base64,'.length), 'base64');
 }
 

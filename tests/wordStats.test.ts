@@ -1,7 +1,7 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import type { DecodedEvent } from '../viewer/sessionReader';
-import { extractWordInstances, countWords, topWords } from '../viewer/wordStats';
+import { countWords, extractWordInstances, topWords } from '../viewer/wordStats';
 import { A, B, BACKSPACE, C, D, E, G, H, I, LEFT_ALT, O, SPACE, T, TAB } from './helpers';
 
 const CONTEXT = { process: 'Unknown', title: '' };
@@ -64,7 +64,10 @@ test('extractWords keeps a word whole when only the window title changes', () =>
 test('extractWordInstances marks a word that had a letter held down', () => {
   const held = [keyDown(H, 0), keyDown(H, 50, { isRepeat: true }), keyDown(I, 100), keyDown(SPACE, 200)];
   const typed = [keyDown(H, 300), keyDown(I, 400), keyDown(SPACE, 500)];
-  assert.deepEqual(extractWordInstances([...held, ...typed]).map((i) => i.held ?? false), [true, false]);
+  assert.deepEqual(
+    extractWordInstances([...held, ...typed]).map((i) => i.held ?? false),
+    [true, false],
+  );
 });
 
 test('extractWords treats Backspace as popping the last letter', () => {
@@ -139,7 +142,9 @@ test('extractWordInstances records the gap between each letter and how many back
   // backspace, then the gap from i (the letter that got popped, not the
   // backspace itself) to e is still measured from the last accepted letter.
   const events = [keyDown(H, 0), keyDown(I, 100), keyDown(BACKSPACE, 250), keyDown(E, 400), keyDown(SPACE, 500)];
-  assert.deepEqual(extractWordInstances(events), [{ word: 'he', deltas: [100, 300], backspaceCount: 1, process: 'Unknown' }]);
+  assert.deepEqual(extractWordInstances(events), [
+    { word: 'he', deltas: [100, 300], backspaceCount: 1, process: 'Unknown' },
+  ]);
 });
 
 test('extractWordInstances gives each word instance its own deltas and backspace count', () => {
@@ -174,17 +179,23 @@ test('extractWordInstances carries nothing over from a word broken by a gap', ()
     keyDown(SPACE, 2900),
   ];
   // The broken word's backspace and timings must not leak into the next one.
-  assert.deepEqual(extractWordInstances(events), [{ word: 'hi', deltas: [100], backspaceCount: 0, process: 'Unknown' }]);
+  assert.deepEqual(extractWordInstances(events), [
+    { word: 'hi', deltas: [100], backspaceCount: 0, process: 'Unknown' },
+  ]);
 });
 
 test('extractWordInstances does not count a backspace against an already-empty buffer', () => {
   const events = [keyDown(BACKSPACE, 0), keyDown(H, 100), keyDown(I, 200), keyDown(SPACE, 300)];
-  assert.deepEqual(extractWordInstances(events), [{ word: 'hi', deltas: [100], backspaceCount: 0, process: 'Unknown' }]);
+  assert.deepEqual(extractWordInstances(events), [
+    { word: 'hi', deltas: [100], backspaceCount: 0, process: 'Unknown' },
+  ]);
 });
 
 test('extractWordInstances does not mark a word for a key held before it began', () => {
   const events = [keyDown(B, 0, { isRepeat: true }), keyDown(H, 100), keyDown(I, 200), keyDown(SPACE, 300)];
-  assert.deepEqual(extractWordInstances(events), [{ word: 'hi', deltas: [100], backspaceCount: 0, process: 'Unknown' }]);
+  assert.deepEqual(extractWordInstances(events), [
+    { word: 'hi', deltas: [100], backspaceCount: 0, process: 'Unknown' },
+  ]);
 });
 
 test('extractWordInstances credits a word to the window it was finished in', () => {
@@ -236,7 +247,10 @@ test('holding Backspace erases a letter per repeat but counts as one correction'
     keyDown(SPACE, 800),
   ]);
 
-  assert.deepEqual(instances.map((i) => [i.word, i.backspaceCount]), [['cod', 1]]);
+  assert.deepEqual(
+    instances.map((i) => [i.word, i.backspaceCount]),
+    [['cod', 1]],
+  );
 });
 
 test('a window record leaves a word whole, and Alt+Tab ends it', () => {
@@ -254,7 +268,10 @@ test('a window record leaves a word whole, and Alt+Tab ends it', () => {
     keyDown(SPACE, 700, { context: chrome }),
   ]);
 
-  assert.deepEqual(instances.map((i) => i.word), ['dog']);
+  assert.deepEqual(
+    instances.map((i) => i.word),
+    ['dog'],
+  );
   assert.equal(instances[0].process, chrome.process, 'credited to the window the record names');
   assert.equal('title' in instances[0], false, 'window titles must not be retained on word instances');
 });

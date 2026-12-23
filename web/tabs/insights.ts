@@ -1,9 +1,9 @@
 import type { AggregateSummary, KeyView, Ranking } from '../../viewer/aggregateViewer';
-import { formatLocalDay, isAllTime, type DateRange } from '../../viewer/dateRange';
+import { type DateRange, formatLocalDay, isAllTime } from '../../viewer/dateRange';
 import { keycodeName } from '../../viewer/keycodeNames';
 import { WORD_VIEWS, type WordView } from '../../viewer/wordFilters';
 import type { WordCount } from '../../viewer/wordStats';
-import { renderBarChart, renderChartScenes, type ChartScene } from '../barChart';
+import { type ChartScene, renderBarChart, renderChartScenes } from '../barChart';
 import { RANGE_PRESETS } from '../datePresets';
 import { renderCheckbox, renderSegmented } from '../html';
 import { viewSceneId } from '../scenes';

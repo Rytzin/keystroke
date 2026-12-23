@@ -22,11 +22,7 @@ export interface UiohookLikeKeyboardEvent {
   metaKey: boolean;
 }
 
-export function toRawKeyEvent(
-  e: UiohookLikeKeyboardEvent,
-  eventType: 'down' | 'up',
-  isRepeat: boolean,
-): RawKeyEvent {
+export function toRawKeyEvent(e: UiohookLikeKeyboardEvent, eventType: 'down' | 'up', isRepeat: boolean): RawKeyEvent {
   return {
     eventType,
     isRepeat,

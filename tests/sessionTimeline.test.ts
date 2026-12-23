@@ -1,10 +1,16 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { statSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readSessionTimeline, readSessionTimelines, ACTIVITY_BUCKETS, type SessionFile, type ReadableSessionFile } from '../viewer/sessionTimeline';
+import { test } from 'node:test';
 import type { ContextRecord, KeyEventRecord } from '../src/binaryFormat';
+import {
+  ACTIVITY_BUCKETS,
+  type ReadableSessionFile,
+  readSessionTimeline,
+  readSessionTimelines,
+  type SessionFile,
+} from '../viewer/sessionTimeline';
 import { down, tempDir, writeSessionFile } from './helpers';
 
 const START = 1755700000000;

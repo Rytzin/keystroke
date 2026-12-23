@@ -1,7 +1,7 @@
-import { openSync, writeSync, closeSync } from 'node:fs';
+import { closeSync, openSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
-import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from './binaryFormat';
 import type { WindowContext } from './activeWindow';
+import { encodeContextRecord, encodeEvent, encodeHeader, type KeyEventRecord } from './binaryFormat';
 
 // A key event as the hook reports it. The writer adds the time.
 export type RawKeyEvent = Omit<KeyEventRecord, 'deltaMs'>;

@@ -1,9 +1,17 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { resolveProgramIcons, iconCacheDir, iconCacheKey, extractIconsWithPowerShell, resolvePowerShellCommand, resetPowerShellProbe, type IconExtractor } from '../viewer/programIcon';
+import { test } from 'node:test';
 import { ProgramPathStore } from '../src/programPaths';
+import {
+  extractIconsWithPowerShell,
+  type IconExtractor,
+  iconCacheDir,
+  iconCacheKey,
+  resetPowerShellProbe,
+  resolvePowerShellCommand,
+  resolveProgramIcons,
+} from '../viewer/programIcon';
 import { PNG, tempDir } from './helpers';
 
 function neverCalled(): IconExtractor {
@@ -108,10 +116,7 @@ test('extractIconsWithPowerShell reports a machine with no PowerShell as an unav
   // Must throw rather than return empty: an empty result makes resolveProgramIcons
   // write a permanent .none marker for every program, which would hide icons for
   // good on a sessions directory later opened somewhere extraction does work.
-  assert.throws(
-    () => extractIconsWithPowerShell(new Map([['opera.exe', 'C:\\opera.exe']]), null),
-    /needs PowerShell/,
-  );
+  assert.throws(() => extractIconsWithPowerShell(new Map([['opera.exe', 'C:\\opera.exe']]), null), /needs PowerShell/);
 });
 
 test('an empty batch is not an extraction attempt, even with no PowerShell', () => {

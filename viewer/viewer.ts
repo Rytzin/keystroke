@@ -1,8 +1,8 @@
 import { join } from 'node:path';
-import { readSessionFile, formatEvent } from './sessionReader';
+import { buildCachedAggregateSummary } from './aggregateCache';
 import { formatAggregateSummary } from './aggregateViewer';
 import { listSessionFiles } from './sessionFiles';
-import { buildCachedAggregateSummary } from './aggregateCache';
+import { formatEvent, readSessionFile } from './sessionReader';
 
 const filePath = process.argv[2];
 

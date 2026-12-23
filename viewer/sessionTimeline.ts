@@ -1,10 +1,10 @@
 import { readFileSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
-import { decodeHeader } from '../src/binaryFormat';
 import { UNKNOWN_CONTEXT, type WindowContext } from '../src/activeWindow';
+import { decodeHeader } from '../src/binaryFormat';
+import { programDisplayName, programFoldKey } from './programName';
 import { listSessionFiles } from './sessionFiles';
 import { forEachRecord } from './sessionReader';
-import { programDisplayName, programFoldKey } from './programName';
 
 // How many columns the activity strip on a file row is drawn with. Fixed rather
 // than time-based so every row's strip is the same width regardless of whether

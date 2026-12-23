@@ -1,5 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { clampWindow, computeYAxisTicks, layoutBars, PLOT, tickToY, zoomWindow } from '../web/chart';
 
 const BOTTOM = PLOT.top + PLOT.height;
@@ -24,7 +24,10 @@ test('tickToY runs from the bottom of the plot to its top', () => {
 
 test('layoutBars spreads the bars over the plot and scales them to the top tick', () => {
   const { bars, ticks } = layoutBars([800, 400], { start: 0, count: 2 }, 700);
-  assert.deepEqual(ticks.map((tick) => tick.value), [0, 200, 400, 600, 800]);
+  assert.deepEqual(
+    ticks.map((tick) => tick.value),
+    [0, 200, 400, 600, 800],
+  );
   // Rounded, because the widths are fractions of a slot.
   const rounded = bars.map((bar) => bar && { ...bar, x: Math.round(bar.x * 10) / 10, width: Math.round(bar.width) });
   assert.deepEqual(rounded, [

@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
-import { decodeHeader, decodeRecord, HEADER_LENGTH, type DecodedRecord, type KeyEventRecord } from '../src/binaryFormat';
-import { keycodeName } from './keycodeNames';
 import { UNKNOWN_CONTEXT, type WindowContext } from '../src/activeWindow';
+import {
+  type DecodedRecord,
+  decodeHeader,
+  decodeRecord,
+  HEADER_LENGTH,
+  type KeyEventRecord,
+} from '../src/binaryFormat';
+import { keycodeName } from './keycodeNames';
 
 export interface DecodedEvent extends KeyEventRecord {
   absoluteMs: number;
@@ -56,5 +62,5 @@ export function formatEvent(event: DecodedEvent): string {
   const time = new Date(event.absoluteMs).toISOString();
   const mods = (['shift', 'ctrl', 'alt', 'meta'] as const).filter((name) => event[name]).join('+');
   const repeatTag = event.isRepeat ? ' [repeat]' : '';
-  return `${time}  ${event.eventType.padEnd(4)}  key=${keycodeName(event.keycode)}${mods ? '  mods=' + mods : ''}${repeatTag}  [${event.context.process}]`;
+  return `${time}  ${event.eventType.padEnd(4)}  key=${keycodeName(event.keycode)}${mods ? `  mods=${mods}` : ''}${repeatTag}  [${event.context.process}]`;
 }

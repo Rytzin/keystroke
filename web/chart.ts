@@ -90,8 +90,7 @@ export function layoutBars(counts: readonly number[], win: BarWindow, plotWidth:
         y,
         width,
         height: PLOT.top + PLOT.height - y,
-        isLabelled:
-          slotWidth >= MIN_LABELLED_SLOT_WIDTH && index >= win.start && index < win.start + win.count,
+        isLabelled: slotWidth >= MIN_LABELLED_SLOT_WIDTH && index >= win.start && index < win.start + win.count,
       };
     }),
   };

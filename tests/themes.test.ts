@@ -1,6 +1,6 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { THEMES, DEFAULT_THEME, renderThemeStyles } from '../web/themes';
+import { test } from 'node:test';
+import { DEFAULT_THEME, renderThemeStyles, THEMES } from '../web/themes';
 
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5]

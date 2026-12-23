@@ -1,12 +1,12 @@
 import {
+  type BarWindow,
   CHART_HEIGHT,
+  clampWindow,
   DEFAULT_PLOT_WIDTH,
   LABEL_Y,
-  PLOT,
-  clampWindow,
   layoutBars,
+  PLOT,
   zoomWindow,
-  type BarWindow,
 } from '../chart';
 import { closest, createSvg, find, findAll, setAttributes, showOnly, toSvgPoint } from './dom';
 

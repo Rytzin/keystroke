@@ -1,10 +1,10 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { SessionWriter } from './sessionWriter';
-import { startCapture } from './hook';
-import { ProgramPathStore, backfillRunningPrograms } from './programPaths';
 import { readForegroundWindow } from './activeWindow';
+import { startCapture } from './hook';
 import { claimInstance, defaultLockPath } from './instanceLock';
+import { backfillRunningPrograms, ProgramPathStore } from './programPaths';
+import { SessionWriter } from './sessionWriter';
 
 function exitCleanly(reason: string): void {
   console.log(`Stopping capture (${reason})...`);

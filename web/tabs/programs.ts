@@ -1,13 +1,20 @@
 import type { ProgramBreakdown } from '../../viewer/aggregateViewer';
 import { escapeXml, renderEmptyMessage, renderSegmented } from '../html';
-import { renderProgramIcon, type ProgramIcons } from '../programIcons';
+import { type ProgramIcons, renderProgramIcon } from '../programIcons';
 
 const SORT_OPTIONS = [
   { value: 'used', text: 'Most used' },
   { value: 'recent', text: 'Recently used' },
 ];
 
-function renderProgramRow(program: ProgramBreakdown, rank: number, distinct: number, orderUsed: number, orderRecent: number, icons: ProgramIcons): string {
+function renderProgramRow(
+  program: ProgramBreakdown,
+  rank: number,
+  distinct: number,
+  orderUsed: number,
+  orderRecent: number,
+  icons: ProgramIcons,
+): string {
   const topWordsText = program.topWords.map((w) => w.word).join(', ');
   const name = escapeXml(program.process);
   return `
@@ -37,20 +44,11 @@ export function renderProgramsTab(programs: ProgramBreakdown[], icons: ProgramIc
   // data attribute, so switching modes on the client is a reseat of
   // existing nodes — never a re-render or refetch.
   const recentOrder = new Map(
-    [...programs]
-      .sort((a, b) => b.lastUsedMs - a.lastUsedMs)
-      .map((p, index) => [p.process, index + 1]),
+    [...programs].sort((a, b) => b.lastUsedMs - a.lastUsedMs).map((p, index) => [p.process, index + 1]),
   );
   const rows = programs
     .map((program, index) =>
-      renderProgramRow(
-        program,
-        index + 1,
-        distinct,
-        index + 1,
-        recentOrder.get(program.process) ?? index + 1,
-        icons,
-      ),
+      renderProgramRow(program, index + 1, distinct, index + 1, recentOrder.get(program.process) ?? index + 1, icons),
     )
     .join('');
   return `

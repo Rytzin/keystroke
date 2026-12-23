@@ -1,5 +1,5 @@
-import type { HubGraph } from '../../viewer/wordGraph';
 import { WORD_VIEWS, type WordView } from '../../viewer/wordFilters';
+import type { HubGraph } from '../../viewer/wordGraph';
 import { computeHubLayout, type HubLayout, type HubLayoutCluster } from '../graphLayout';
 import { escapeXml, renderCheckbox } from '../html';
 import { viewSceneId } from '../scenes';
@@ -45,7 +45,10 @@ function renderHubLinks(layout: HubLayout): string {
 function renderCluster(cluster: HubLayoutCluster): string {
   const maxWeight = cluster.satellites.reduce((m, s) => Math.max(m, s.weight), 0);
   const spokes = cluster.satellites
-    .map((s) => `<line class="graph-spoke" x1="${cluster.x}" y1="${cluster.y}" x2="${s.x}" y2="${s.y}" ${linkStyle(s.weight, maxWeight, { width: 0.8, opacity: 0.18 })} />`)
+    .map(
+      (s) =>
+        `<line class="graph-spoke" x1="${cluster.x}" y1="${cluster.y}" x2="${s.x}" y2="${s.y}" ${linkStyle(s.weight, maxWeight, { width: 0.8, opacity: 0.18 })} />`,
+    )
     .join('');
   const satellites = cluster.satellites
     .map((s) => {

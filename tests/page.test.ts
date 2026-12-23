@@ -1,13 +1,18 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACTIVITY_BUCKETS, type ContextSpan, type ReadableSessionFile, type SessionFile } from '../viewer/sessionTimeline';
+import { test } from 'node:test';
 import type { KeyView, StruggleView } from '../viewer/aggregateViewer';
+import {
+  ACTIVITY_BUCKETS,
+  type ContextSpan,
+  type ReadableSessionFile,
+  type SessionFile,
+} from '../viewer/sessionTimeline';
 import type { StruggleWord } from '../viewer/struggleWords';
 import { mapWordViews, WORD_VIEWS, type WordView } from '../viewer/wordFilters';
 import type { HubGraph } from '../viewer/wordGraph';
 import type { WordCount } from '../viewer/wordStats';
 import { loadPageAssets } from '../web/assets';
-import { renderDashboardPage, type DashboardData } from '../web/page';
+import { type DashboardData, renderDashboardPage } from '../web/page';
 import { viewSceneId } from '../web/scenes';
 import { SPAN_BUDGET } from '../web/tabs/sessions';
 
@@ -52,11 +57,15 @@ function scene(html: string, id: string): string {
 }
 
 test('renderDashboardPage renders a complete HTML document with the title and one bar per word', () => {
-  const html = renderPage({ words: { all: [
+  const html = renderPage({
+    words: {
+      all: [
         { word: 'the', count: 800 },
         { word: 'or', count: 400 },
         { word: 'and', count: 300 },
-      ] } });
+      ],
+    },
+  });
 
   assert.match(html, /<!DOCTYPE html>/i);
   assert.match(html, /<svg/);
@@ -92,7 +101,14 @@ test('renderDashboardPage gives each scene an empty gridlines group for the brow
 });
 
 test('renderDashboardPage wraps bars in a clipped group, separate from an unclipped labels group', () => {
-  const html = renderPage({ words: { all: [{ word: 'the', count: 800 }, { word: 'or', count: 400 }] } });
+  const html = renderPage({
+    words: {
+      all: [
+        { word: 'the', count: 800 },
+        { word: 'or', count: 400 },
+      ],
+    },
+  });
   const wordsScene = scene(html, 'words');
   assert.match(wordsScene, /<g class="bars" clip-path="url\(#insights-plot-clip\)">[\s\S]*<g class="bar-group"/);
   assert.match(wordsScene, /<\/g><\/g>\s*<g class="labels">[\s\S]*class="word-label"/);
@@ -100,15 +116,20 @@ test('renderDashboardPage wraps bars in a clipped group, separate from an unclip
 });
 
 test('renderDashboardPage gives the Struggle chart its own clip id, distinct from Insights', () => {
-  const html = renderPage({ struggleWords: { all: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }] } });
+  const html = renderPage({
+    struggleWords: { all: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }] },
+  });
   assert.match(html, /<clipPath id="struggle-plot-clip">/);
-  const struggleScene = html.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  const struggleScene = html.match(/class="tab-panel" data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
   assert.match(struggleScene, /<g class="bars" clip-path="url\(#struggle-plot-clip\)">/);
   assert.doesNotMatch(struggleScene, /insights-plot-clip/);
 });
 
 test('renderDashboardPage gives both chart svgs a tabindex so keyboard zoom controls can focus them', () => {
-  const html = renderPage({ words: { all: [{ word: 'the', count: 10 }] }, struggleWords: { all: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }] } });
+  const html = renderPage({
+    words: { all: [{ word: 'the', count: 10 }] },
+    struggleWords: { all: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }] },
+  });
   const chartSvgCount = (html.match(/<svg class="chart-svg" tabindex="0"/g) ?? []).length;
   assert.equal(chartSvgCount, 2);
 });
@@ -123,7 +144,10 @@ test('renderDashboardPage renders a Top: 10/25/50 segmented control, defaulting 
 });
 
 test('renderDashboardPage renders the Words/Characters toggle and a "hide space" option', () => {
-  const html = renderPage({ words: { all: [{ word: 'the', count: 10 }] }, characters: { all: [{ word: 'Space', count: 50 }] } });
+  const html = renderPage({
+    words: { all: [{ word: 'the', count: 10 }] },
+    characters: { all: [{ word: 'Space', count: 50 }] },
+  });
   assert.match(html, /class="chart-controls"/);
   assert.match(html, /data-mode-button="words"/);
   assert.match(html, /data-mode-button="characters"/);
@@ -136,10 +160,15 @@ test('renderDashboardPage renders a "hide stop words" option on the Insights tab
 });
 
 test('renderDashboardPage renders topWordsNoStopWords as its own chart scene, separate from topWords', () => {
-  const html = renderPage({ words: { all: [
+  const html = renderPage({
+    words: {
+      all: [
         { word: 'the', count: 50 },
         { word: 'hi', count: 10 },
-      ], 'no-stopwords': [{ word: 'hi', count: 10 }] } });
+      ],
+      'no-stopwords': [{ word: 'hi', count: 10 }],
+    },
+  });
 
   const wordsScene = scene(html, 'words');
   const noStopwordsScene = scene(html, 'words-no-stopwords');
@@ -151,10 +180,16 @@ test('renderDashboardPage renders topWordsNoStopWords as its own chart scene, se
 });
 
 test('renderDashboardPage renders words, characters, and characters-no-space as separate chart scenes', () => {
-  const html = renderPage({ words: { all: [{ word: 'the', count: 10 }] }, characters: { all: [
+  const html = renderPage({
+    words: { all: [{ word: 'the', count: 10 }] },
+    characters: {
+      all: [
         { word: 'Space', count: 50 },
         { word: 'E', count: 20 },
-      ], 'no-space': [{ word: 'E', count: 20 }] } });
+      ],
+      'no-space': [{ word: 'E', count: 20 }],
+    },
+  });
 
   const wordsScene = scene(html, 'words');
   const charactersScene = scene(html, 'characters');
@@ -175,25 +210,25 @@ test('renderDashboardPage includes a "Struggle" wheel tab', () => {
 test('renderDashboardPage includes a "Programs" wheel tab and panel', () => {
   const html = renderPage({});
   assert.match(html, /data-angle="144"[^>]*>(?:<title>Programs<\/title>)?<textPath[^>]*>Programs</);
-  assert.match(html, /data-tab="Programs"/);
+  assert.match(html, /class="tab-panel" data-tab="Programs"/);
 });
 
 test('renderDashboardPage shows an empty-state message on the Programs tab when there are no programs', () => {
   const html = renderPage({});
-  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  const programsPanel = html.match(/class="tab-panel" data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
   assert.match(programsPanel, /Not enough program data yet/);
   assert.doesNotMatch(programsPanel, /class="program-list"/);
 });
 
 test('renderDashboardPage renders the Programs tab as a scrollable list, one row per program, with no leftover bar-chart scene', () => {
   const html = renderPage({
-      byProgram: [
-        { process: 'chrome', keyPresses: 500, words: 80, topWords: [{ word: 'the', count: 5 }], lastUsedMs: 3000 },
-        { process: 'code', keyPresses: 300, words: 40, topWords: [{ word: 'const', count: 4 }], lastUsedMs: 5000 },
-        { process: 'discord', keyPresses: 100, words: 10, topWords: [{ word: 'hi', count: 2 }], lastUsedMs: 1000 },
-      ],
-    });
-  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+    byProgram: [
+      { process: 'chrome', keyPresses: 500, words: 80, topWords: [{ word: 'the', count: 5 }], lastUsedMs: 3000 },
+      { process: 'code', keyPresses: 300, words: 40, topWords: [{ word: 'const', count: 4 }], lastUsedMs: 5000 },
+      { process: 'discord', keyPresses: 100, words: 10, topWords: [{ word: 'hi', count: 2 }], lastUsedMs: 1000 },
+    ],
+  });
+  const programsPanel = html.match(/class="tab-panel" data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
 
   assert.match(programsPanel, /<ul class="program-list"/);
   assert.doesNotMatch(html, /data-scene="programs"/);
@@ -207,15 +242,15 @@ test('renderDashboardPage renders the Programs tab as a scrollable list, one row
 
 test('renderDashboardPage carries both a most-used and a recently-used order on every program row via data attributes', () => {
   const html = renderPage({
-      byProgram: [
-        // Most used: chrome (500), code (300), discord (100).
-        // Recently used: discord (5000), code (3000), chrome (1000).
-        { process: 'chrome', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 1000 },
-        { process: 'code', keyPresses: 300, words: 40, topWords: [], lastUsedMs: 3000 },
-        { process: 'discord', keyPresses: 100, words: 10, topWords: [], lastUsedMs: 5000 },
-      ],
-    });
-  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+    byProgram: [
+      // Most used: chrome (500), code (300), discord (100).
+      // Recently used: discord (5000), code (3000), chrome (1000).
+      { process: 'chrome', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 1000 },
+      { process: 'code', keyPresses: 300, words: 40, topWords: [], lastUsedMs: 3000 },
+      { process: 'discord', keyPresses: 100, words: 10, topWords: [], lastUsedMs: 5000 },
+    ],
+  });
+  const programsPanel = html.match(/class="tab-panel" data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
 
   const rowFor = (name: string): string =>
     programsPanel.match(new RegExp(`<li class="program-row"[^>]*data-name="${name}"[^>]*>`))?.[0] ?? '';
@@ -230,9 +265,9 @@ test('renderDashboardPage carries both a most-used and a recently-used order on 
 
 test('renderDashboardPage renders a Most used / Recently used sort toggle on the Programs tab, defaulting to Most used', () => {
   const html = renderPage({
-      byProgram: [{ process: 'chrome', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 1000 }],
-    });
-  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+    byProgram: [{ process: 'chrome', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 1000 }],
+  });
+  const programsPanel = html.match(/class="tab-panel" data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
   assert.match(programsPanel, /data-sort-button="used"/);
   assert.match(programsPanel, /data-sort-button="recent"/);
   const activeButton = programsPanel.match(/<button[^>]*data-sort-button="used"[^>]*>/)?.[0] ?? '';
@@ -246,19 +281,23 @@ test('renderDashboardPage strips a trailing .exe from program names shown on the
   // future regression that starts passing raw process names straight
   // through to rendering.
   const html = renderPage({
-      byProgram: [{ process: 'chrome', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 1000 }],
-    });
-  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+    byProgram: [{ process: 'chrome', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 1000 }],
+  });
+  const programsPanel = html.match(/class="tab-panel" data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
   assert.doesNotMatch(programsPanel, /\.exe/i);
 });
 
 test('renderDashboardPage renders struggle words as bars carrying their raw timing/backspace numbers as data attributes', () => {
-  const html = renderPage({ struggleWords: { all: [
+  const html = renderPage({
+    struggleWords: {
+      all: [
         { word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 },
         { word: 'the', occurrences: 50, medianDeltaMs: 90, avgBackspaces: 0, score: 5 },
-      ] } });
+      ],
+    },
+  });
 
-  const struggleScene = html.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  const struggleScene = html.match(/class="tab-panel" data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
   assert.match(struggleScene, />necessary</);
   assert.match(struggleScene, />the</);
   assert.match(struggleScene, /data-median-ms="412"/);
@@ -272,7 +311,10 @@ test('renderDashboardPage renders struggle words as bars carrying their raw timi
 // --accent), not per-scene <linearGradient> ids — so the Insights and
 // Struggle tabs can never collide the way duplicate gradient ids once did.
 test('renderDashboardPage colors word bars and struggle bars with distinct, non-gradient fills', () => {
-  const html = renderPage({ words: { all: [{ word: 'the', count: 10 }] }, struggleWords: { all: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }] } });
+  const html = renderPage({
+    words: { all: [{ word: 'the', count: 10 }] },
+    struggleWords: { all: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }] },
+  });
   assert.match(html, /\.bar\s*\{[^}]*fill:\s*var\(--primary\)/);
   assert.match(html, /\.bar-struggle\s*\{[^}]*fill:\s*var\(--accent\)/);
   assert.equal(html.includes('<linearGradient'), false);
@@ -298,10 +340,24 @@ function hubs(...spec: Array<[string, number, Array<[string, number, number]>]>)
 }
 
 test('renderDashboardPage renders one hub per hub, one dot and spoke per satellite, and one line per hub link', () => {
-  const html = renderPage({ wordGraphs: { all: {
-        hubs: hubs(['the', 50, [['fox', 10, 5], ['dog', 8, 3]]], ['const', 40, [['width', 9, 4]]]),
+  const html = renderPage({
+    wordGraphs: {
+      all: {
+        hubs: hubs(
+          [
+            'the',
+            50,
+            [
+              ['fox', 10, 5],
+              ['dog', 8, 3],
+            ],
+          ],
+          ['const', 40, [['width', 9, 4]]],
+        ),
         links: [{ a: 'const', b: 'the', weight: 2 }],
-      } } });
+      },
+    },
+  });
   const graphScene = html.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '';
   const count = (re: RegExp) => (graphScene.match(re) ?? []).length;
   assert.equal(count(/<circle class="graph-hub"/g), 2);
@@ -336,12 +392,17 @@ test('renderDashboardPage escapes words in hub and satellite markup', () => {
 
 test('renderDashboardPage wraps the graph in a transformable viewport group', () => {
   const html = renderPage({ wordGraphs: { all: { hubs: hubs(['the', 50, []]), links: [] } } });
-  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
-  assert.match(graphScene, /<svg class="graph-svg"[^>]*>[\s\S]*<g class="graph-viewport">[\s\S]*<circle class="graph-hub"/);
+  const graphScene = html.match(/class="tab-panel" data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
+  assert.match(
+    graphScene,
+    /<svg class="graph-svg"[^>]*>[\s\S]*<g class="graph-viewport">[\s\S]*<circle class="graph-hub"/,
+  );
 });
 
-test('renderDashboardPage shrinks a long hub word\'s font so it fits inside its circle', () => {
-  const html = renderPage({ wordGraphs: { all: { hubs: hubs(['the', 50, []], ['extraordinarily', 50, []]), links: [] } } });
+test("renderDashboardPage shrinks a long hub word's font so it fits inside its circle", () => {
+  const html = renderPage({
+    wordGraphs: { all: { hubs: hubs(['the', 50, []], ['extraordinarily', 50, []]), links: [] } },
+  });
   const fontOf = (word: string) =>
     Number.parseFloat(html.match(new RegExp(`font-size: ([0-9.]+)px">${word}</text>`))?.[1] ?? 'NaN');
   assert.ok(fontOf('extraordinarily') < fontOf('the'), 'the long word should get a smaller font');
@@ -349,13 +410,18 @@ test('renderDashboardPage shrinks a long hub word\'s font so it fits inside its 
 
 test('renderDashboardPage shows an empty-state message on the Graph tab when there are no nodes', () => {
   const html = renderPage({});
-  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
+  const graphScene = html.match(/class="tab-panel" data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
   assert.match(graphScene, /Not enough word data yet/);
 });
 
 test('renderDashboardPage renders a "hide stop words" toggle on the Graph tab, defaulting to the with-stop-words scene visible', () => {
-  const html = renderPage({ wordGraphs: { all: { hubs: hubs(['the', 10, [['fox', 5, 3]]]), links: [] }, 'no-stopwords': { hubs: hubs(['fox', 5, [['dog', 4, 2]]]), links: [] } } });
-  const graphScene = html.match(/data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
+  const html = renderPage({
+    wordGraphs: {
+      all: { hubs: hubs(['the', 10, [['fox', 5, 3]]]), links: [] },
+      'no-stopwords': { hubs: hubs(['fox', 5, [['dog', 4, 2]]]), links: [] },
+    },
+  });
+  const graphScene = html.match(/class="tab-panel" data-tab="Graph"[\s\S]*$/)?.[0] ?? '';
   assert.match(graphScene, /class="hide-graph-stopwords-checkbox"/);
 
   const withStopWordsScene = graphScene.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '';
@@ -365,7 +431,12 @@ test('renderDashboardPage renders a "hide stop words" toggle on the Graph tab, d
 });
 
 test('renderDashboardPage renders the with-stop-words and no-stop-words graphs as distinct scenes with their own node sets', () => {
-  const html = renderPage({ wordGraphs: { all: { hubs: hubs(['the', 10, [['fox', 5, 3]]]), links: [] }, 'no-stopwords': { hubs: hubs(['fox', 5, [['dog', 4, 2]]]), links: [] } } });
+  const html = renderPage({
+    wordGraphs: {
+      all: { hubs: hubs(['the', 10, [['fox', 5, 3]]]), links: [] },
+      'no-stopwords': { hubs: hubs(['fox', 5, [['dog', 4, 2]]]), links: [] },
+    },
+  });
   const withStopWordsScene = html.match(/data-graph-scene="graph"[\s\S]*?<\/svg>/)?.[0] ?? '';
   const noStopWordsScene = html.match(/data-graph-scene="graph-no-stopwords"[\s\S]*?<\/svg>/)?.[0] ?? '';
 
@@ -382,10 +453,14 @@ test('renderDashboardPage shows its own empty-state message on the no-stop-words
 });
 
 test('renderDashboardPage gives each insight bar a hit target and rank/word/count data attributes, without inflating the visible bar count', () => {
-  const html = renderPage({ words: { all: [
+  const html = renderPage({
+    words: {
+      all: [
         { word: 'the', count: 800 },
         { word: 'or', count: 400 },
-      ] } });
+      ],
+    },
+  });
   const wordsScene = scene(html, 'words');
   assert.match(wordsScene, /<g class="bar-group" data-word="the" data-count="800" data-rank="1">/);
   assert.match(wordsScene, /<g class="bar-group" data-word="or" data-count="400" data-rank="2">/);
@@ -397,10 +472,15 @@ test('renderDashboardPage gives each insight bar a hit target and rank/word/coun
 });
 
 test('renderDashboardPage annotates each chart scene with its dataset totals and unit', () => {
-  const html = renderPage({ words: { all: [
+  const html = renderPage({
+    words: {
+      all: [
         { word: 'the', count: 800 },
         { word: 'or', count: 400 },
-      ] }, characters: { all: [{ word: 'E', count: 50 }] } });
+      ],
+    },
+    characters: { all: [{ word: 'E', count: 50 }] },
+  });
   const wordsScene = scene(html, 'words');
   assert.match(wordsScene, /data-total="1200"/);
   assert.match(wordsScene, /data-distinct="2"/);
@@ -412,23 +492,28 @@ test('renderDashboardPage annotates each chart scene with its dataset totals and
 
 test('renderDashboardPage renders a hover readout strip below the Insights chart', () => {
   const html = renderPage({ words: { all: [{ word: 'the', count: 10 }] } });
-  const insightsPanel = html.match(/data-tab="Insights"[\s\S]*?(?=data-tab="Struggle")/)?.[0] ?? '';
+  const insightsPanel = html.match(/class="tab-panel" data-tab="Insights"[\s\S]*?(?=data-tab="Struggle")/)?.[0] ?? '';
   assert.match(insightsPanel, /<div class="bar-readout" data-readout="insights" role="status">/);
 });
 
 test('renderDashboardPage renders a hover readout strip below the Struggle chart when struggle words exist, but not in the empty state', () => {
-  const withWords = renderPage({ struggleWords: { all: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }] } });
-  const struggleWithWords = withWords.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  const withWords = renderPage({
+    struggleWords: { all: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }] },
+  });
+  const struggleWithWords =
+    withWords.match(/class="tab-panel" data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
   assert.match(struggleWithWords, /<div class="bar-readout" data-readout="struggle" role="status">/);
 
   const empty = renderPage({});
-  const struggleEmpty = empty.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  const struggleEmpty = empty.match(/class="tab-panel" data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
   assert.doesNotMatch(struggleEmpty, /class="bar-readout"/);
 });
 
 test('renderDashboardPage carries struggle score/occurrences alongside the timing data on each struggle bar-group', () => {
-  const html = renderPage({ struggleWords: { all: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }] } });
-  const struggleScene = html.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  const html = renderPage({
+    struggleWords: { all: [{ word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 }] },
+  });
+  const struggleScene = html.match(/class="tab-panel" data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
   assert.match(
     struggleScene,
     /<g class="bar-group" data-word="necessary" data-count="87" data-rank="1" data-occurrences="4" data-median-ms="412" data-backspaces="2.5">/,
@@ -437,10 +522,10 @@ test('renderDashboardPage carries struggle score/occurrences alongside the timin
 
 test('renderDashboardPage renders a program with a known icon as an img in its row', () => {
   const html = renderPage({
-      byProgram: [{ process: 'Opera', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 3000 }],
-      programIcons: new Map([['opera', 'data:image/png;base64,AAAA']]),
-    });
-  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+    byProgram: [{ process: 'Opera', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 3000 }],
+    programIcons: new Map([['opera', 'data:image/png;base64,AAAA']]),
+  });
+  const programsPanel = html.match(/class="tab-panel" data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
 
   assert.match(programsPanel, /<img class="program-icon" src="data:image\/png;base64,AAAA"/);
   // Decorative — the program name right beside it is the accessible label.
@@ -450,9 +535,9 @@ test('renderDashboardPage renders a program with a known icon as an img in its r
 
 test('renderDashboardPage falls back to a tinted letter tile for a program with no icon', () => {
   const html = renderPage({
-      byProgram: [{ process: 'Discord.exe', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 3000 }],
-    });
-  const programsPanel = html.match(/data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+    byProgram: [{ process: 'Discord.exe', keyPresses: 500, words: 80, topWords: [], lastUsedMs: 3000 }],
+  });
+  const programsPanel = html.match(/class="tab-panel" data-tab="Programs"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
 
   assert.doesNotMatch(programsPanel, /<img class="program-icon"/);
   const tile = programsPanel.match(/<span class="program-icon program-icon-fallback"[^>]*>.<\/span>/)?.[0] ?? '';
@@ -463,8 +548,8 @@ test('renderDashboardPage falls back to a tinted letter tile for a program with 
 test('the fallback tile tint is stable for a given program name across renders', () => {
   const render = () =>
     renderPage({
-        byProgram: [{ process: 'Discord.exe', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
-      }).match(/--tint: hsl\(\d+ [^)]*\)/)?.[0];
+      byProgram: [{ process: 'Discord.exe', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
+    }).match(/--tint: hsl\(\d+ [^)]*\)/)?.[0];
 
   const tint = render();
   assert.ok(tint, 'expected a tint to be rendered');
@@ -473,9 +558,9 @@ test('the fallback tile tint is stable for a given program name across renders',
 
 test('a program icon data URI is escaped, so a crafted value cannot break out of the src attribute', () => {
   const html = renderPage({
-      byProgram: [{ process: 'evil', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
-      programIcons: new Map([['evil', 'data:image/png;base64,A" onerror="alert(1)']]),
-    });
+    byProgram: [{ process: 'evil', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
+    programIcons: new Map([['evil', 'data:image/png;base64,A" onerror="alert(1)']]),
+  });
 
   assert.doesNotMatch(html, /onerror="alert\(1\)"/);
   assert.match(html, /&quot; onerror=&quot;alert\(1\)/);
@@ -485,17 +570,17 @@ test('program icons are matched on the folded name, since rows carry display lab
   // byProgram labels come out of aggregateViewer already stripped of ".exe"
   // and may differ in case; the icon cache is keyed on the raw captured name.
   const html = renderPage({
-      byProgram: [{ process: 'Discord', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
-      programIcons: new Map([['discord', 'data:image/png;base64,BBBB']]),
-    });
+    byProgram: [{ process: 'Discord', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
+    programIcons: new Map([['discord', 'data:image/png;base64,BBBB']]),
+  });
 
   assert.match(html, /<img class="program-icon" src="data:image\/png;base64,BBBB"/);
 });
 
 test('the page ships styling for both icon forms, so neither renders unstyled', () => {
   const html = renderPage({
-      byProgram: [{ process: 'opera', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
-    });
+    byProgram: [{ process: 'opera', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
+  });
   const styles = html.match(/<style>[\s\S]*?<\/style>/)?.[0] ?? '';
 
   assert.match(styles, /\.program-icon\s*\{/);
@@ -507,18 +592,22 @@ test('the page ships styling for both icon forms, so neither renders unstyled', 
 
 test('hovering the list dims the icons of non-hovered rows, matching how their names dim', () => {
   const html = renderPage({
-      byProgram: [{ process: 'opera', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
-    });
+    byProgram: [{ process: 'opera', keyPresses: 1, words: 0, topWords: [], lastUsedMs: 0 }],
+  });
   const styles = html.match(/<style>[\s\S]*?<\/style>/)?.[0] ?? '';
 
-  assert.match(
-    styles,
-    /\.program-list\.is-hovering \.program-row:not\(\.is-active\) \.program-icon\s*\{[^}]*opacity/,
-  );
+  assert.match(styles, /\.program-list\.is-hovering \.program-row:not\(\.is-active\) \.program-icon\s*\{[^}]*opacity/);
 });
 
 test('renderDashboardPage renders a scene for every combination of the two word filters', () => {
-  const html = renderPage({ words: { all: [{ word: 'd', count: 9 }], 'no-stopwords': [{ word: 'fox', count: 4 }], 'no-singles': [{ word: 'fox', count: 4 }], 'no-stopwords-no-singles': [{ word: 'fox', count: 4 }] } });
+  const html = renderPage({
+    words: {
+      all: [{ word: 'd', count: 9 }],
+      'no-stopwords': [{ word: 'fox', count: 4 }],
+      'no-singles': [{ word: 'fox', count: 4 }],
+      'no-stopwords-no-singles': [{ word: 'fox', count: 4 }],
+    },
+  });
 
   for (const dataset of ['words', 'words-no-stopwords', 'words-no-singles', 'words-no-stopwords-no-singles']) {
     assert.notEqual(scene(html, dataset), '', `missing scene ${dataset}`);
@@ -534,7 +623,9 @@ test('renderDashboardPage renders a scene for every combination of the two word 
 
 test('renderDashboardPage renders all four graph scenes with only the unfiltered one visible', () => {
   const graph = { hubs: hubs(['fox', 4, []]), links: [] };
-  const html = renderPage({ wordGraphs: { all: graph, 'no-stopwords': graph, 'no-singles': graph, 'no-stopwords-no-singles': graph } });
+  const html = renderPage({
+    wordGraphs: { all: graph, 'no-stopwords': graph, 'no-singles': graph, 'no-stopwords-no-singles': graph },
+  });
 
   const graphScene = (id: string) => html.match(new RegExp(`data-graph-scene="${id}"[^>]*>`))?.[0] ?? '';
   assert.match(graphScene('graph'), /display: block/);
@@ -546,7 +637,12 @@ test('renderDashboardPage renders all four graph scenes with only the unfiltered
 
 test('renderDashboardPage gives the Struggle panel two scenes, each with an explicit display', () => {
   const struggled = { word: 'necessary', occurrences: 4, medianDeltaMs: 412, avgBackspaces: 2.5, score: 87 };
-  const html = renderPage({ struggleWords: { all: [{ word: 'd', occurrences: 6, medianDeltaMs: 900, avgBackspaces: 3, score: 100 }, struggled], 'no-singles': [struggled] } });
+  const html = renderPage({
+    struggleWords: {
+      all: [{ word: 'd', occurrences: 6, medianDeltaMs: 900, avgBackspaces: 3, score: 100 }, struggled],
+      'no-singles': [struggled],
+    },
+  });
 
   // The zoom script locates the scene to operate on via
   // `.chart-scene[style*="display: block"]`, so neither scene may omit it.
@@ -560,16 +656,21 @@ test('renderDashboardPage gives the Struggle panel two scenes, each with an expl
 
 test('renderDashboardPage keeps the Struggle empty state when nothing can be ranked', () => {
   const html = renderPage({ struggleWords: { all: [], 'no-singles': [] } });
-  const panel = html.match(/data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
+  const panel = html.match(/class="tab-panel" data-tab="Struggle"[\s\S]*?(?=data-tab="Sessions")/)?.[0] ?? '';
   assert.match(panel, /Not enough repeated words yet/);
   assert.doesNotMatch(panel, /hide-struggle-singles-checkbox/);
 });
 
 test('every combination of filters has a scene for the checkboxes to show', () => {
-  const html = renderPage({ struggleWords: { all: [{ word: 'd', occurrences: 6, medianDeltaMs: 900, avgBackspaces: 3, score: 100 }] } });
+  const html = renderPage({
+    struggleWords: { all: [{ word: 'd', occurrences: 6, medianDeltaMs: 900, avgBackspaces: 3, score: 100 }] },
+  });
   const ids = (attribute: string) => [...html.matchAll(new RegExp(` ${attribute}="([^"]+)"`, 'g'))].map((m) => m[1]);
 
-  assert.deepEqual(ids('data-graph-scene'), WORD_VIEWS.map((view) => viewSceneId('graph', view)));
+  assert.deepEqual(
+    ids('data-graph-scene'),
+    WORD_VIEWS.map((view) => viewSceneId('graph', view)),
+  );
   assert.deepEqual(ids('data-scene'), [
     ...WORD_VIEWS.map((view) => viewSceneId('words', view)),
     'characters',
@@ -585,7 +686,15 @@ const HOUR = 60 * 60 * 1000;
 const SESSION_START = Date.UTC(2026, 7, 30, 9, 0, 0);
 
 function span(overrides: Partial<ContextSpan> = {}): ContextSpan {
-  return { startMs: SESSION_START, endMs: SESSION_START, process: 'Code', title: 'page.ts', keyPresses: 10, repeats: 0, ...overrides };
+  return {
+    startMs: SESSION_START,
+    endMs: SESSION_START,
+    process: 'Code',
+    title: 'page.ts',
+    keyPresses: 10,
+    repeats: 0,
+    ...overrides,
+  };
 }
 
 function sessionFile(overrides: Partial<ReadableSessionFile> = {}): ReadableSessionFile {
@@ -613,7 +722,7 @@ function sessionFile(overrides: Partial<ReadableSessionFile> = {}): ReadableSess
 
 function sessionsPanel(sessions: SessionFile[], programIcons: Map<string, string> = new Map()): string {
   const html = renderPage({ sessions, programIcons });
-  return html.match(/data-tab="Sessions"[\s\S]*?(?=data-tab="Graph")/)?.[0] ?? '';
+  return html.match(/class="tab-panel" data-tab="Sessions"[\s\S]*?(?=data-tab="Graph")/)?.[0] ?? '';
 }
 
 test('the Sessions tab lists one row per capture file, with its name and figures', () => {
@@ -627,7 +736,11 @@ test('the Sessions tab lists one row per capture file, with its name and figures
 test('the Sessions tab renders a row for every window, including those with no keystrokes', () => {
   const panel = sessionsPanel([
     sessionFile({
-      spans: [span({ keyPresses: 10 }), span({ process: 'SearchHost', title: 'Search', keyPresses: 0 }), span({ keyPresses: 4 })],
+      spans: [
+        span({ keyPresses: 10 }),
+        span({ process: 'SearchHost', title: 'Search', keyPresses: 0 }),
+        span({ keyPresses: 4 }),
+      ],
     }),
   ]);
   // Nothing is dropped server-side — the toggle only hides rows with CSS, so
@@ -663,10 +776,7 @@ test('the Sessions tab marks an idle stretch between two windows', () => {
 
 test('the Sessions tab sends each program icon once, not once per window row', () => {
   const icon = 'data:image/png;base64,AAAABBBBCCCC';
-  const panel = sessionsPanel(
-    [sessionFile({ spans: [span(), span(), span(), span()] })],
-    new Map([['code', icon]]),
-  );
+  const panel = sessionsPanel([sessionFile({ spans: [span(), span(), span(), span()] })], new Map([['code', icon]]));
   // Four rows, one data URI: repeating it per row is what took the panel to
   // 3.8MB against a real capture.
   assert.equal((panel.match(/class="session-span"/g) ?? []).length, 4);
@@ -690,7 +800,9 @@ test('the Sessions tab renders an unreadable file as a row explaining why', () =
 });
 
 test('the Sessions tab describes a file that captured nothing instead of drawing an empty chart', () => {
-  const panel = sessionsPanel([sessionFile({ spans: [], activity: new Array(ACTIVITY_BUCKETS).fill(0), keyPresses: 0 })]);
+  const panel = sessionsPanel([
+    sessionFile({ spans: [], activity: new Array(ACTIVITY_BUCKETS).fill(0), keyPresses: 0 }),
+  ]);
   assert.match(panel, /no keystrokes captured/);
   assert.match(panel, /nothing but a header/);
   assert.doesNotMatch(panel, /<rect/);
@@ -701,7 +813,7 @@ test('the Sessions tab drops the oldest files’ window logs once the span budge
   // Titled by position so the assertions below can tell which end was kept.
   const big = sessionFile({
     fileName: 'newest.klog',
-    spans: new Array(SPAN_BUDGET + 10).fill(null).map((_, i) => span({ title: 'window-' + i })),
+    spans: new Array(SPAN_BUDGET + 10).fill(null).map((_, i) => span({ title: `window-${i}` })),
   });
   const old = sessionFile({ fileName: 'oldest.klog', spans: [span(), span()] });
   const panel = sessionsPanel([big, old]);
@@ -717,7 +829,7 @@ test('the Sessions tab drops the oldest files’ window logs once the span budge
   assert.doesNotMatch(panel, /window-0</);
   assert.doesNotMatch(panel, /window-9</);
   assert.match(panel, /window-10</);
-  assert.match(panel, new RegExp('window-' + (SPAN_BUDGET + 9) + '<'));
+  assert.match(panel, new RegExp(`window-${SPAN_BUDGET + 9}<`));
   // The older file's log is omitted entirely rather than half-rendered.
   assert.match(panel, /log is omitted here to keep the page small/);
 });
@@ -728,9 +840,7 @@ test('the Sessions tab invites a first capture when there are no files at all', 
 });
 
 test('the Sessions tab marks a capture whose end time falls on a later day', () => {
-  const panel = sessionsPanel([
-    sessionFile({ startEpochMs: SESSION_START, endEpochMs: SESSION_START + 22 * HOUR }),
-  ]);
+  const panel = sessionsPanel([sessionFile({ startEpochMs: SESSION_START, endEpochMs: SESSION_START + 22 * HOUR })]);
   // Without this a 22-hour file reads "22:51 -> 13:12", as though it ended
   // before it began.
   assert.match(panel, /\+1d/);
@@ -748,16 +858,16 @@ test('the Sessions tab keeps the file name in the header, not below the expanded
 
 test('renderDashboardPage renders the range presets and date inputs inside the Insights panel, with no preset carrying .active', () => {
   const html = renderPage({
-      range: { fromMs: null, toMs: null, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 2 },
-    });
+    range: { fromMs: null, toMs: null, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 2 },
+  });
   // The header row carries only the title and theme dots — the control moved into the
   // Insights panel, so it's scoped to the one tab it actually affects.
   const header = html.match(/<header class="header-row">[\s\S]*?<\/header>/)?.[0] ?? '';
   assert.notEqual(header, '');
   assert.doesNotMatch(header, /data-range-control/);
 
-  const insightsStart = html.indexOf('data-tab="Insights"');
-  const insightsEnd = html.indexOf('data-tab="Struggle"');
+  const insightsStart = html.indexOf(`class="tab-panel" data-tab="Insights"`);
+  const insightsEnd = html.indexOf(`class="tab-panel" data-tab="Struggle"`);
   const insightsPanel = html.slice(insightsStart, insightsEnd);
   assert.match(insightsPanel, /data-preset="all">All time</);
   assert.match(insightsPanel, /data-preset="today">Today</);
@@ -777,16 +887,16 @@ test('renderDashboardPage fills the date inputs from the selected range and boun
   const corpusFromMs = new Date(2026, 0, 1).getTime();
   const corpusToMs = new Date(2026, 11, 31).getTime();
   const html = renderPage({
-      range: { fromMs, toMs, corpusFromMs, corpusToMs, sessionsInRange: 1 },
-    });
+    range: { fromMs, toMs, corpusFromMs, corpusToMs, sessionsInRange: 1 },
+  });
   assert.match(html, /class="range-from-input" value="2026-08-30" min="2026-01-01" max="2026-12-31"/);
   assert.match(html, /class="range-to-input" value="2026-09-01" min="2026-01-01" max="2026-12-31"/);
 });
 
 test('renderDashboardPage shows an empty-range notice with a reset button only when a real range matched nothing', () => {
   const empty = renderPage({
-      range: { fromMs: 1000, toMs: 2000, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 0 },
-    });
+    range: { fromMs: 1000, toMs: 2000, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 0 },
+  });
   assert.match(empty, /class="range-empty-notice"/);
   assert.match(empty, /class="range-reset">View all time<\/button>/);
 
@@ -794,20 +904,20 @@ test('renderDashboardPage shows an empty-range notice with a reset button only w
   // zero sessions in a fresh install — there's no narrower range to widen
   // back out of.
   const allTimeEmpty = renderPage({
-      range: { fromMs: null, toMs: null, corpusFromMs: null, corpusToMs: null, sessionsInRange: 0 },
-    });
+    range: { fromMs: null, toMs: null, corpusFromMs: null, corpusToMs: null, sessionsInRange: 0 },
+  });
   assert.doesNotMatch(allTimeEmpty, /class="range-empty-notice"/);
 
   const nonEmpty = renderPage({
-      range: { fromMs: 1000, toMs: 2000, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 3 },
-    });
+    range: { fromMs: 1000, toMs: 2000, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 3 },
+  });
   assert.doesNotMatch(nonEmpty, /class="range-empty-notice"/);
 });
 
 test('renderDashboardPage wraps the Insights scenes and range notice in the containers the client-side range swap targets', () => {
   const html = renderPage({
-      range: { fromMs: 1000, toMs: 2000, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 0 },
-    });
+    range: { fromMs: 1000, toMs: 2000, corpusFromMs: 1000, corpusToMs: 2000, sessionsInRange: 0 },
+  });
   // The swap replaces innerHTML of these two containers with a fresh
   // /insights response — if either stops existing or stops wrapping what it
   // should, the swap has nothing stable to target.
@@ -821,7 +931,7 @@ test('the Graph tab only fades clusters while one of them is hovered, not whenev
   assert.match(html, /\.graph-svg:has\(\.graph-cluster:hover\) \.graph-cluster:not\(:hover\)\s*\{[^}]*opacity: 0\.35/);
 });
 
-test('the Programs tab shows every row\'s stats without needing a hover', () => {
+test("the Programs tab shows every row's stats without needing a hover", () => {
   const html = renderPage({});
   const statsRules = html.match(/[^{}]*\.program-stats\s*\{[^}]*\}/g) ?? [];
   assert.ok(statsRules.length > 0);

@@ -1,14 +1,30 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { test } from 'node:test';
 import { defaultCachePath } from '../viewer/aggregateCache';
 import { parseDateRange } from '../viewer/dateRange';
 import { iconCacheDir } from '../viewer/programIcon';
 import { buildDashboardHtml, resetDashboardMemo, startServer } from '../web/server';
-import { A, C, D, G, H, I, O, PNG, SPACE, T, down, inWindow, tempDir, writeSessionFile, writeTwoSessions } from './helpers';
+import {
+  A,
+  C,
+  D,
+  down,
+  G,
+  H,
+  I,
+  inWindow,
+  O,
+  PNG,
+  SPACE,
+  T,
+  tempDir,
+  writeSessionFile,
+  writeTwoSessions,
+} from './helpers';
 
 const rangeOf = (query: string) => parseDateRange(new URLSearchParams(query));
 const JAN_1 = 'from=2026-01-01&to=2026-01-01';
@@ -38,7 +54,9 @@ function rawStatus(port: number, path: string, host = `localhost:${port}`): Prom
 }
 
 function extractTabPanel(html: string, tab: string): string {
-  const panel = html.match(new RegExp(`<div class="tab-panel" data-tab="${tab}"[\\s\\S]*?(?=<div class="tab-panel"|<div class="wheel")`));
+  const panel = html.match(
+    new RegExp(`<div class="tab-panel" data-tab="${tab}"[\\s\\S]*?(?=<div class="tab-panel"|<div class="wheel")`),
+  );
   assert.ok(panel, `could not find the ${tab} panel`);
   return panel[0];
 }
@@ -146,12 +164,20 @@ test('buildDashboardHtml still renders when a session file is unreadable', () =>
 
 test('the wheel has one label per tab panel, in the same order, and only the first panel is visible', () => {
   const html = buildDashboardHtml(tempDir());
-  const labels = [...html.matchAll(/<textPath href="#spoke-arc-\d+" startOffset="50%">([^<]*)<\/textPath>/g)].map((m) => m[1]);
+  const labels = [...html.matchAll(/<textPath href="#spoke-arc-\d+" startOffset="50%">([^<]*)<\/textPath>/g)].map(
+    (m) => m[1],
+  );
   const panels = [...html.matchAll(/<div class="tab-panel" data-tab="([^"]*)"([^>]*)>/g)];
 
   assert.ok(labels.length > 0);
-  assert.deepEqual(panels.map((m) => m[1]), labels);
-  assert.deepEqual(panels.filter((m) => !m[2].includes('display: none')).map((m) => m[1]), [labels[0]]);
+  assert.deepEqual(
+    panels.map((m) => m[1]),
+    labels,
+  );
+  assert.deepEqual(
+    panels.filter((m) => !m[2].includes('display: none')).map((m) => m[1]),
+    [labels[0]],
+  );
 });
 
 // --- Date ranges -----------------------------------------------------------
@@ -198,7 +224,12 @@ test('each sessions folder has its own cached page', () => {
   const first = tempDir();
   const second = tempDir();
   writeTwoSessions(first);
-  writeSessionFile(second, '20260101T000000.klog', 1_000, [inWindow('slack.exe'), down(H), down(I, 100), down(SPACE, 100)]);
+  writeSessionFile(second, '20260101T000000.klog', 1_000, [
+    inWindow('slack.exe'),
+    down(H),
+    down(I, 100),
+    down(SPACE, 100),
+  ]);
 
   const firstHtml = buildDashboardHtml(first);
   const secondHtml = buildDashboardHtml(second);

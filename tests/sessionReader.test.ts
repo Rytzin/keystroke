@@ -1,7 +1,7 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync } from 'node:fs';
-import { readSessionFile, formatEvent } from '../viewer/sessionReader';
+import { test } from 'node:test';
+import { formatEvent, readSessionFile } from '../viewer/sessionReader';
 import { A, down, tempDir, writeSessionFile } from './helpers';
 
 test('reads a session file back into events with reconstructed absolute timestamps', () => {
@@ -23,12 +23,12 @@ test('stamps events with the most recent context record, and leaves later events
   const dir = tempDir();
   const startEpochMs = 1755700000000;
   const filePath = writeSessionFile(dir, 'context.klog', startEpochMs, [
-      down(A, 100), // before any context record: stays 'Unknown'
-      { process: 'chrome.exe', title: 'GitHub', deltaMs: 50 },
-      down(A, 50), // after the context record: stamped chrome.exe
-      { process: 'code.exe', title: 'main.ts', deltaMs: 50 },
-      down(A, 50), // after the second switch: stamped code.exe
-    ]);
+    down(A, 100), // before any context record: stays 'Unknown'
+    { process: 'chrome.exe', title: 'GitHub', deltaMs: 50 },
+    down(A, 50), // after the context record: stamped chrome.exe
+    { process: 'code.exe', title: 'main.ts', deltaMs: 50 },
+    down(A, 50), // after the second switch: stamped code.exe
+  ]);
 
   const { events } = readSessionFile(filePath);
   assert.equal(events.length, 3);
@@ -80,5 +80,8 @@ test('stops at a corrupt record instead of shifting the time of every event afte
   appendFileSync(filePath, Buffer.from([0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]));
 
   const { events } = readSessionFile(filePath);
-  assert.deepEqual(events.map((event) => event.absoluteMs), [1_000]);
+  assert.deepEqual(
+    events.map((event) => event.absoluteMs),
+    [1_000],
+  );
 });

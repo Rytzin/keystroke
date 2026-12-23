@@ -1,5 +1,5 @@
+import { down, inWindow, SPACE, tempDir, writeSessionFile } from '../tests/helpers';
 import { startServer } from '../web/server';
-import { SPACE, down, inWindow, tempDir, writeSessionFile } from '../tests/helpers';
 
 // A dashboard over two made-up recordings, for the browser tests.
 

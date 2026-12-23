@@ -1,5 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { LruCache } from '../web/lruCache';
 
 test('LruCache creates a value once and drops the one unused for longest', () => {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readProgramPaths } from '../src/programPaths';
 import { programFoldKey } from './programName';
@@ -100,11 +100,12 @@ export function extractIconsWithPowerShell(
   }
   try {
     const stdin = [...paths].map(([name, path]) => `${name}|${path}`).join('\n');
-    const stdout = execFileSync(
-      powerShell,
-      ['-NoProfile', '-NonInteractive', '-Command', EXTRACT_SCRIPT],
-      { input: stdin, encoding: 'utf8', timeout: 30_000, windowsHide: true },
-    );
+    const stdout = execFileSync(powerShell, ['-NoProfile', '-NonInteractive', '-Command', EXTRACT_SCRIPT], {
+      input: stdin,
+      encoding: 'utf8',
+      timeout: 30_000,
+      windowsHide: true,
+    });
     const parsed: unknown = JSON.parse(stdout.trim() || '{}');
     if (typeof parsed !== 'object' || parsed === null) {
       // Also a batch-level failure, for the same reason as the catch below —

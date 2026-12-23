@@ -1,6 +1,6 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeProcessName, trimNulTerminated, truncateTitle, readForegroundWindow } from '../src/activeWindow';
+import { test } from 'node:test';
+import { normalizeProcessName, readForegroundWindow, trimNulTerminated, truncateTitle } from '../src/activeWindow';
 
 test('normalizeProcessName reduces a full image path to just the executable name', () => {
   assert.equal(normalizeProcessName('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'), 'chrome.exe');

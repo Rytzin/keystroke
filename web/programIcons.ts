@@ -55,4 +55,3 @@ export class IconSheet {
     return this.rules.length === 0 ? '' : `<style>${this.rules.join('')}</style>`;
   }
 }
-

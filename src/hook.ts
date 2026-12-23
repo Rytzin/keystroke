@@ -1,8 +1,8 @@
 import { uIOhook } from 'uiohook-napi';
-import type { SessionWriter } from './sessionWriter';
+import { contextsEqual, readForegroundWindow, type WindowContext } from './activeWindow';
 import { KeyRepeatTracker, toRawKeyEvent } from './hookEvents';
-import { readForegroundWindow, contextsEqual, type WindowContext } from './activeWindow';
 import type { ProgramPathStore } from './programPaths';
+import type { SessionWriter } from './sessionWriter';
 
 export const CONTEXT_POLL_INTERVAL_MS = 3000;
 

@@ -1,12 +1,12 @@
+import { ALL_TIME, type DateRange, isInRange } from './dateRange';
+import { bump, computeFileContribution, emptyMaps, type FileContribution, mergeMaps } from './fileContribution';
 import { keycodeName, SPACE_KEYCODE } from './keycodeNames';
-import { topWords, type WordCount, type WordInstance } from './wordStats';
-import { rankStruggleWords, DEFAULT_STRUGGLE_LIMIT, type StruggleWord } from './struggleWords';
-import { countAdjacentWordPairs, buildHubGraph, type HubGraph, type HubGraphOptions } from './wordGraph';
-import { isInWordView, mapWordViews, type WordView } from './wordFilters';
-import { topNEntries } from './topN';
 import { programDisplayName, programFoldKey } from './programName';
-import { ALL_TIME, isInRange, type DateRange } from './dateRange';
-import { bump, computeFileContribution, emptyMaps, mergeMaps, type FileContribution } from './fileContribution';
+import { DEFAULT_STRUGGLE_LIMIT, rankStruggleWords, type StruggleWord } from './struggleWords';
+import { topNEntries } from './topN';
+import { isInWordView, mapWordViews, type WordView } from './wordFilters';
+import { buildHubGraph, countAdjacentWordPairs, type HubGraph, type HubGraphOptions } from './wordGraph';
+import { topWords, type WordCount, type WordInstance } from './wordStats';
 
 // `total` and `distinct` cover everything counted, `top` only the leaders. All
 // three come from the same map, so a percentage shown beside a bar can never
@@ -215,10 +215,22 @@ export function formatAggregateSummary(summary: AggregateSummary): string {
   }
   lines.push(`Total events: ${summary.totalEvents}`);
   lines.push(`Key presses: ${summary.totalKeyPresses} (+ ${summary.totalRepeats} OS repeats)`);
-  addTable('Top keys:', 13, summary.keys.all.top.map(({ keycode, count }) => [keycodeName(keycode), count]));
-  addTable('Most used words:', 13, summary.words.all.top.map(({ word, count }) => [word, count]));
+  addTable(
+    'Top keys:',
+    13,
+    summary.keys.all.top.map(({ keycode, count }) => [keycodeName(keycode), count]),
+  );
+  addTable(
+    'Most used words:',
+    13,
+    summary.words.all.top.map(({ word, count }) => [word, count]),
+  );
   // Wide enough for any name, so a long one doesn't run into its number.
   const programWidth = Math.max(19, ...summary.byProgram.map(({ process }) => process.length));
-  addTable('By program:', programWidth, summary.byProgram.map(({ process, keyPresses }) => [process, keyPresses]));
+  addTable(
+    'By program:',
+    programWidth,
+    summary.byProgram.map(({ process, keyPresses }) => [process, keyPresses]),
+  );
   return lines.join('\n');
 }

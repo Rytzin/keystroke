@@ -1,13 +1,13 @@
-import type { DecodedEvent } from './sessionReader';
 import {
-  keycodeName,
+  BACKSPACE_KEYCODE,
   isApostrophe,
   isLetterKey,
   isSentencePunctuation,
   isShiftKey,
+  keycodeName,
   SPACE_KEYCODE,
-  BACKSPACE_KEYCODE,
 } from './keycodeNames';
+import type { DecodedEvent } from './sessionReader';
 import { topNEntries } from './topN';
 
 // A word is a run of letters (and apostrophes, so "don't" is one word), each

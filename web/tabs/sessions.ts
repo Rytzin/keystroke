@@ -169,7 +169,9 @@ function renderSessionRow(file: SessionFile, sheet: IconSheet, budget: number): 
 
 export function renderSessionsTab(files: SessionFile[], icons: ProgramIcons): string {
   if (files.length === 0) {
-    return renderEmptyMessage(`No capture files yet. Run <span class="session-name">npm start</span> on Windows and they will show up here.`);
+    return renderEmptyMessage(
+      `No capture files yet. Run <span class="session-name">npm start</span> on Windows and they will show up here.`,
+    );
   }
   const sheet = new IconSheet(icons);
   const readable = files.filter((file): file is ReadableSessionFile => file.kind === 'ok');

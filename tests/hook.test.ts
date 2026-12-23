@@ -1,11 +1,11 @@
-import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SessionWriter } from '../src/sessionWriter';
-import { startContextPolling, CONTEXT_POLL_INTERVAL_MS } from '../src/hook';
-import { decodeRecord, HEADER_LENGTH, type ContextRecord } from '../src/binaryFormat';
+import { mock, test } from 'node:test';
 import type { WindowContext } from '../src/activeWindow';
+import { type ContextRecord, decodeRecord, HEADER_LENGTH } from '../src/binaryFormat';
+import { CONTEXT_POLL_INTERVAL_MS, startContextPolling } from '../src/hook';
 import { ProgramPathStore } from '../src/programPaths';
+import { SessionWriter } from '../src/sessionWriter';
 import { tempDir } from './helpers';
 
 // startContextPolling is tested in isolation, with an injected reader and
@@ -105,7 +105,10 @@ test('startContextPolling works without a path store, keeping it optional', () =
     mock.timers.tick(CONTEXT_POLL_INTERVAL_MS);
     stop();
     writer.stop();
-    assert.deepEqual(readContextRecords(writer.getFilePath()).map((r) => r.process), ['opera.exe']);
+    assert.deepEqual(
+      readContextRecords(writer.getFilePath()).map((r) => r.process),
+      ['opera.exe'],
+    );
   } finally {
     mock.timers.reset();
   }

@@ -1,12 +1,13 @@
 :root {
   --radius: 6px;
-  --font-mono: 'Fira Code', 'Cascadia Code', Consolas, monospace;
-  --font-sans: 'Fira Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: "Fira Code", "Cascadia Code", Consolas, monospace;
+  --font-sans: "Fira Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 body {
   margin: 0;
   height: 100vh;
   /* Phone browsers count the area behind their toolbars in 100vh. */
+  /* biome-ignore lint/suspicious/noDuplicateProperties: older browsers keep the first one. */
   height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -51,7 +52,7 @@ main {
   color: var(--text);
 }
 .title::after {
-  content: '';
+  content: "";
   display: inline-block;
   width: 9px;
   height: 1.1em;
@@ -77,7 +78,7 @@ main {
   cursor: pointer;
 }
 .theme-dot::before {
-  content: '';
+  content: "";
   display: block;
   box-sizing: border-box;
   width: 16px;
@@ -86,7 +87,7 @@ main {
   border-radius: 50%;
   background: var(--swatch);
 }
-.theme-dot[aria-pressed='true']::before {
+.theme-dot[aria-pressed="true"]::before {
   outline: 2px solid var(--text);
   outline-offset: 2px;
 }
@@ -116,7 +117,7 @@ main {
   font-size: 12px;
   color: var(--text-muted);
 }
-.range-input-label input[type='date'] {
+.range-input-label input[type="date"] {
   font: inherit;
   font-size: 12px;
   color: var(--text);
@@ -125,7 +126,7 @@ main {
   border-radius: var(--radius);
   padding: 4px 6px;
 }
-.range-input-label input[type='date']:focus-visible {
+.range-input-label input[type="date"]:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -151,7 +152,7 @@ main {
   text-decoration: underline;
 }
 /* Set on the Insights tab while a newly picked date range is loading. */
-.tab-panel[aria-busy='true'] {
+.tab-panel[aria-busy="true"] {
   opacity: 0.6;
   pointer-events: none;
   transition: opacity 0.15s ease;
@@ -168,10 +169,10 @@ main {
   /* The sides match the header's, so content lines up with the title. */
   padding: 10px 36px 170px;
 }
-.tab-panel[data-tab='Graph'] {
+.tab-panel[data-tab="Graph"] {
   padding-bottom: 10px;
 }
-.tab-panel[data-tab='Programs'] {
+.tab-panel[data-tab="Programs"] {
   justify-content: flex-start;
 }
 .coming-soon {
@@ -421,7 +422,9 @@ main {
    and the hovered word appears in .graph-tip above everything. */
 .graph-cluster,
 .graph-link {
-  transition: opacity 0.15s ease, filter 0.15s ease;
+  transition:
+    opacity 0.15s ease,
+    filter 0.15s ease;
 }
 .graph-svg.satellite-hover .graph-cluster:not(.active),
 .graph-svg.satellite-hover .graph-link {
@@ -529,7 +532,9 @@ main {
   font-size: 12px;
   padding: 6px 2px;
   cursor: pointer;
-  transition: color 150ms ease, border-color 150ms ease;
+  transition:
+    color 150ms ease,
+    border-color 150ms ease;
 }
 .segment:hover {
   color: var(--text);
@@ -560,8 +565,8 @@ main {
   accent-color: var(--primary);
 }
 /* "Hide space" means nothing for words, nor the word filters for keys. */
-.chart-controls[data-mode='words'] [data-only-mode='characters'],
-.chart-controls[data-mode='characters'] [data-only-mode='words'] {
+.chart-controls[data-mode="words"] [data-only-mode="characters"],
+.chart-controls[data-mode="characters"] [data-only-mode="words"] {
   display: none;
 }
 .chart-controls,
@@ -594,7 +599,7 @@ main {
   text-decoration: underline;
 }
 /* ---- Sessions: a viewer for the .klog files ---- */
-.tab-panel[data-tab='Sessions'] {
+.tab-panel[data-tab="Sessions"] {
   justify-content: flex-start;
 }
 .sessions-summary {
@@ -633,7 +638,7 @@ main {
   display: none;
 }
 .session-head::before {
-  content: '';
+  content: "";
   flex: 0 0 auto;
   width: 0;
   height: 0;
@@ -718,7 +723,7 @@ main {
   font-size: 12px;
 }
 /* On by default, because most windows are only passed through. */
-.session-spans.hide-empty .session-span[data-keys='0'] {
+.session-spans.hide-empty .session-span[data-keys="0"] {
   display: none;
 }
 .session-span {
@@ -770,7 +775,7 @@ main {
   text-align: right;
   color: var(--accent-text);
 }
-.session-span[data-keys='0'] .span-keys {
+.session-span[data-keys="0"] .span-keys {
   color: var(--text-muted);
   opacity: 0.5;
 }
@@ -789,7 +794,7 @@ main {
   color: var(--text-muted);
 }
 .session-idle::after {
-  content: '';
+  content: "";
   flex: 1 1 auto;
   border-top: 1px dashed var(--border);
 }
@@ -815,7 +820,7 @@ main {
     padding: 16px 16px 12px;
   }
   .tab-panel,
-  .tab-panel[data-tab='Graph'] {
+  .tab-panel[data-tab="Graph"] {
     padding: 10px 16px 112px;
   }
   .wheel {
@@ -871,7 +876,7 @@ main {
   }
   /* Insights has the most controls and the least room; "Vs. top word" can be
      read off the bars. */
-  .bar-readout[data-readout='insights'] .readout-cell:last-child {
+  .bar-readout[data-readout="insights"] .readout-cell:last-child {
     display: none;
   }
   .zoom-status {

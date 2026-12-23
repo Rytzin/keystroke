@@ -1,5 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { ALL_TIME, formatLocalDay, isAllTime, isInRange, parseDateRange } from '../viewer/dateRange';
 
 test('parseDateRange with no params is All time (both bounds open)', () => {
@@ -19,7 +19,10 @@ test('parseDateRange ends a day at midnight even when daylight saving makes it 2
   process.env.TZ = 'Australia/Sydney';
   try {
     // Clocks go back on 5 April 2026 and forward on 4 October 2026.
-    for (const [day, hours] of [['2026-04-05', 25], ['2026-10-04', 23]] as const) {
+    for (const [day, hours] of [
+      ['2026-04-05', 25],
+      ['2026-10-04', 23],
+    ] as const) {
       const { fromMs, toMs } = parseDateRange(new URLSearchParams(`from=${day}&to=${day}`));
       assert.equal((toMs! + 1 - fromMs!) / 3_600_000, hours);
     }

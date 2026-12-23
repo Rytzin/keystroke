@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { mergeContributions, type AggregateSummary, type BuildAggregateSummaryOptions } from './aggregateViewer';
-import { computeFileContribution, MAP_FIELD_NAMES, type FileContribution } from './fileContribution';
+import { type AggregateSummary, type BuildAggregateSummaryOptions, mergeContributions } from './aggregateViewer';
+import { computeFileContribution, type FileContribution, MAP_FIELD_NAMES } from './fileContribution';
 import { listSessionFiles } from './sessionFiles';
 
 // FileContribution as JSON can hold it: every Map becomes a list of pairs.

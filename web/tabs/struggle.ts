@@ -1,6 +1,6 @@
 import type { StruggleView } from '../../viewer/aggregateViewer';
 import { MIN_OCCURRENCES, type StruggleWord } from '../../viewer/struggleWords';
-import { renderBarChart, renderChartScenes, type Bar } from '../barChart';
+import { type Bar, renderBarChart, renderChartScenes } from '../barChart';
 import { renderCheckbox, renderEmptyMessage } from '../html';
 import { viewSceneId } from '../scenes';
 

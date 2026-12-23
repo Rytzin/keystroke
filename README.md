@@ -6,7 +6,7 @@ Records my own typing on Windows, then shows which words I type the most and whi
 
 ![Insights tab of the keystroke dashboard, with the second most typed word at 45% of the first](assets/insights.png)
 
-*Every screenshot here comes from the demo, which runs on made-up data. None of it is my real typing.*
+_Every screenshot here comes from the demo, which runs on made-up data. None of it is my real typing._
 
 ## Why I built it
 
@@ -28,11 +28,11 @@ To stop recording, press `Ctrl+C` or run `npm run stop`. To delete everything it
 
 ## Platform support
 
-| | Windows | macOS / Linux |
-|---|---|---|
-| Capture | Yes | No |
-| Dashboard and CLI viewer | Yes | Yes |
-| Tests and typecheck | Yes | Yes |
+|                          | Windows | macOS / Linux |
+| ------------------------ | ------- | ------------- |
+| Capture                  | Yes     | No            |
+| Dashboard and CLI viewer | Yes     | Yes           |
+| Tests and typecheck      | Yes     | Yes           |
 
 Capture is Windows-only because working out which program I'm typing in relies on Windows' own functions. The key presses might still come through on a Mac, but every one of them would be listed under "Unknown". If you're not on Windows, the [live demo](https://keystroke-dashboard.vercel.app) is the easiest way to see it with data in it.
 
@@ -145,19 +145,19 @@ I could've saved everything as JSON, but writing out the same field names for ev
 
 Each file starts with a 12-byte header:
 
-| Bytes | What it holds |
-|---|---|
-| 3 | The letters `KLG`, to show what kind of file it is |
-| 1 | Format version, currently 2 |
-| 8 | Start time, in milliseconds since 1970 |
+| Bytes | What it holds                                      |
+| ----- | -------------------------------------------------- |
+| 3     | The letters `KLG`, to show what kind of file it is |
+| 1     | Format version, currently 2                        |
+| 8     | Start time, in milliseconds since 1970             |
 
 After that, it's one record for every key press or release:
 
-| Bytes | What it holds |
-|---|---|
-| 1 | Flags for press or release, auto-repeat, Shift, Ctrl, Alt and Win |
-| 2 | Which key it was |
-| 1 to 5 | Milliseconds since the last record |
+| Bytes  | What it holds                                                     |
+| ------ | ----------------------------------------------------------------- |
+| 1      | Flags for press or release, auto-repeat, Shift, Ctrl, Alt and Win |
+| 2      | Which key it was                                                  |
+| 1 to 5 | Milliseconds since the last record                                |
 
 The time is a varint, which means small numbers take up fewer bytes. Most keys come right after the last one, so it's usually a single byte. There's also a second kind of record for when the window changes, which holds the program's name and the window title.
 

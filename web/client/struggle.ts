@@ -1,5 +1,5 @@
 import { viewSceneId } from '../scenes';
-import { setUpBarChart, type ReadoutText } from './barChart';
+import { type ReadoutText, setUpBarChart } from './barChart';
 import { find } from './dom';
 import { setUpCheckbox, wordView } from './filters';
 

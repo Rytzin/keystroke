@@ -1,6 +1,6 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { countAdjacentWordPairs, buildHubGraph } from '../viewer/wordGraph';
+import { test } from 'node:test';
+import { buildHubGraph, countAdjacentWordPairs } from '../viewer/wordGraph';
 import type { WordInstance } from '../viewer/wordStats';
 
 function instance(word: string): WordInstance {
@@ -12,7 +12,13 @@ function pairs(words: string[]): Map<string, number> {
 }
 
 test('countAdjacentWordPairs counts one undirected edge per adjacent pair of distinct words', () => {
-  assert.deepEqual(pairs(['quick', 'brown', 'fox']), new Map([['brown|quick', 1], ['brown|fox', 1]]));
+  assert.deepEqual(
+    pairs(['quick', 'brown', 'fox']),
+    new Map([
+      ['brown|quick', 1],
+      ['brown|fox', 1],
+    ]),
+  );
 });
 
 test('countAdjacentWordPairs accumulates weight across repeated adjacencies, regardless of order', () => {
@@ -34,10 +40,19 @@ test('countAdjacentWordPairs must be called per-session: merging two sessions se
   // concatenated into one sequence before counting, "dog|fox" would wrongly
   // appear as an edge.
   const merged = new Map<string, number>();
-  for (const session of [['quick', 'fox'], ['dog', 'sleeps']]) {
+  for (const session of [
+    ['quick', 'fox'],
+    ['dog', 'sleeps'],
+  ]) {
     for (const [key, weight] of pairs(session)) merged.set(key, (merged.get(key) ?? 0) + weight);
   }
-  assert.deepEqual(merged, new Map([['fox|quick', 1], ['dog|sleeps', 1]]));
+  assert.deepEqual(
+    merged,
+    new Map([
+      ['fox|quick', 1],
+      ['dog|sleeps', 1],
+    ]),
+  );
 });
 
 // --- Hub graph -------------------------------------------------------------
@@ -54,18 +69,36 @@ function edges(entries: Array<[string, string, number]>): Map<string, number> {
 
 test('buildHubGraph makes the hubCount most frequent words the hubs, most frequent first', () => {
   const graph = buildHubGraph(
-    counts([['const', 50], ['int', 40], ['graph', 30], ['width', 6]]),
+    counts([
+      ['const', 50],
+      ['int', 40],
+      ['graph', 30],
+      ['width', 6],
+    ]),
     edges([['const', 'width', 3]]),
     { hubCount: 2 },
   );
-  assert.deepEqual(graph.hubs.map((h) => h.word), ['const', 'int']);
-  assert.deepEqual(graph.hubs.map((h) => h.count), [50, 40]);
+  assert.deepEqual(
+    graph.hubs.map((h) => h.word),
+    ['const', 'int'],
+  );
+  assert.deepEqual(
+    graph.hubs.map((h) => h.count),
+    [50, 40],
+  );
 });
 
 test('buildHubGraph puts each satellite under the single hub it is typed beside most often', () => {
   const graph = buildHubGraph(
-    counts([['const', 50], ['int', 40], ['width', 9]]),
-    edges([['const', 'width', 3], ['int', 'width', 7]]),
+    counts([
+      ['const', 50],
+      ['int', 40],
+      ['width', 9],
+    ]),
+    edges([
+      ['const', 'width', 3],
+      ['int', 'width', 7],
+    ]),
     { hubCount: 2 },
   );
   const byHub = Object.fromEntries(graph.hubs.map((h) => [h.word, h.satellites.map((s) => s.word)]));
@@ -75,26 +108,58 @@ test('buildHubGraph puts each satellite under the single hub it is typed beside 
 
 test('buildHubGraph drops a candidate typed fewer than minCount times, or never beside a hub at least minLinkWeight times', () => {
   const graph = buildHubGraph(
-    counts([['const', 50], ['rare', 4], ['loose', 9], ['tight', 9]]),
-    edges([['const', 'rare', 4], ['const', 'loose', 1], ['const', 'tight', 2]]),
+    counts([
+      ['const', 50],
+      ['rare', 4],
+      ['loose', 9],
+      ['tight', 9],
+    ]),
+    edges([
+      ['const', 'rare', 4],
+      ['const', 'loose', 1],
+      ['const', 'tight', 2],
+    ]),
     { hubCount: 1, minCount: 5, minLinkWeight: 2 },
   );
-  assert.deepEqual(graph.hubs[0].satellites.map((s) => s.word), ['tight']);
+  assert.deepEqual(
+    graph.hubs[0].satellites.map((s) => s.word),
+    ['tight'],
+  );
 });
 
-test('buildHubGraph orders each hub\'s satellites strongest link first and caps them at maxSatellitesPerHub', () => {
+test("buildHubGraph orders each hub's satellites strongest link first and caps them at maxSatellitesPerHub", () => {
   const graph = buildHubGraph(
-    counts([['const', 50], ['a1', 9], ['a2', 9], ['a3', 9]]),
-    edges([['const', 'a1', 2], ['const', 'a2', 8], ['const', 'a3', 5]]),
+    counts([
+      ['const', 50],
+      ['a1', 9],
+      ['a2', 9],
+      ['a3', 9],
+    ]),
+    edges([
+      ['const', 'a1', 2],
+      ['const', 'a2', 8],
+      ['const', 'a3', 5],
+    ]),
     { hubCount: 1, maxSatellitesPerHub: 2 },
   );
-  assert.deepEqual(graph.hubs[0].satellites.map((s) => s.word), ['a2', 'a3']);
+  assert.deepEqual(
+    graph.hubs[0].satellites.map((s) => s.word),
+    ['a2', 'a3'],
+  );
 });
 
 test('buildHubGraph links hubs typed beside each other, strongest first, capped at maxHubLinks', () => {
   const graph = buildHubGraph(
-    counts([['a', 50], ['b', 40], ['c', 30]]),
-    edges([['a', 'b', 2], ['b', 'c', 9], ['a', 'c', 5]]),
+    counts([
+      ['a', 50],
+      ['b', 40],
+      ['c', 30],
+    ]),
+    edges([
+      ['a', 'b', 2],
+      ['b', 'c', 9],
+      ['a', 'c', 5],
+    ]),
     { hubCount: 3, maxHubLinks: 2 },
   );
   assert.deepEqual(graph.links, [
@@ -110,17 +175,34 @@ test('buildHubGraph with hubCount 0 (or no words) returns an empty graph', () =>
 
 test('buildHubGraph breaks a tie between two equally strong hubs in favour of the more frequent hub', () => {
   const graph = buildHubGraph(
-    counts([['const', 50], ['int', 40], ['width', 9]]),
-    edges([['const', 'width', 4], ['int', 'width', 4]]),
+    counts([
+      ['const', 50],
+      ['int', 40],
+      ['width', 9],
+    ]),
+    edges([
+      ['const', 'width', 4],
+      ['int', 'width', 4],
+    ]),
     { hubCount: 2 },
   );
-  assert.deepEqual(graph.hubs[0].satellites.map((s) => s.word), ['width']);
+  assert.deepEqual(
+    graph.hubs[0].satellites.map((s) => s.word),
+    ['width'],
+  );
 });
 
 test('buildHubGraph applies minLinkWeight to hub-to-hub links too', () => {
   const graph = buildHubGraph(
-    counts([['a', 50], ['b', 40], ['c', 30]]),
-    edges([['a', 'b', 1], ['b', 'c', 2]]),
+    counts([
+      ['a', 50],
+      ['b', 40],
+      ['c', 30],
+    ]),
+    edges([
+      ['a', 'b', 1],
+      ['b', 'c', 2],
+    ]),
     { hubCount: 3, minLinkWeight: 2 },
   );
   assert.deepEqual(graph.links, [{ a: 'b', b: 'c', weight: 2 }]);

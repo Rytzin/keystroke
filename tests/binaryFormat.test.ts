@@ -1,12 +1,12 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import {
-  encodeHeader,
+  decodeEvent,
   decodeHeader,
   encodeEvent,
-  decodeEvent,
-  HEADER_LENGTH,
+  encodeHeader,
   FORMAT_VERSION,
+  HEADER_LENGTH,
   InvalidSessionFileError,
   type KeyEventRecord,
 } from '../src/binaryFormat';

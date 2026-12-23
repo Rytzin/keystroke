@@ -1,9 +1,5 @@
 export function escapeXml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 // With a `mode`, the checkbox is only shown while its controls are in that mode.
@@ -19,7 +15,12 @@ export function renderCheckbox(
       </label>`;
 }
 
-export function renderSegmented(label: string, attribute: string, options: ReadonlyArray<{ value: string; text: string }>, active?: string): string {
+export function renderSegmented(
+  label: string,
+  attribute: string,
+  options: ReadonlyArray<{ value: string; text: string }>,
+  active?: string,
+): string {
   const buttons = options.map(
     ({ value, text }) =>
       `<button type="button" class="segment${value === active ? ' active' : ''}" ${attribute}="${value}">${text}</button>`,

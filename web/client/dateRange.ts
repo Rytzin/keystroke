@@ -1,4 +1,4 @@
-import { presetRange, type DayRange, type RangePreset } from '../datePresets';
+import { type DayRange, presetRange, type RangePreset } from '../datePresets';
 import type { InsightsUpdate } from '../tabs/insights';
 import { closest, find, findAll } from './dom';
 import type { InsightsTab } from './insights';

@@ -1,6 +1,6 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rankStruggleWords, MIN_OCCURRENCES } from '../viewer/struggleWords';
+import { test } from 'node:test';
+import { MIN_OCCURRENCES, rankStruggleWords } from '../viewer/struggleWords';
 import type { WordInstance } from '../viewer/wordStats';
 
 const CONTEXT = { process: 'Unknown', title: '' };
@@ -17,7 +17,10 @@ function enough(...occurrences: WordInstance[]): WordInstance[] {
 
 test('rankStruggleWords leaves out a word until it has been typed often enough', () => {
   const rare = Array.from({ length: MIN_OCCURRENCES - 1 }, () => instance('rare', [5000]));
-  assert.deepEqual(rankStruggleWords([...enough(instance('the', [50])), ...rare]).map((r) => r.word), ['the']);
+  assert.deepEqual(
+    rankStruggleWords([...enough(instance('the', [50])), ...rare]).map((r) => r.word),
+    ['the'],
+  );
   assert.deepEqual(
     rankStruggleWords([...enough(instance('the', [50])), ...rare, instance('rare', [5000])]).map((r) => r.word),
     ['rare', 'the'],
@@ -28,7 +31,10 @@ test('rankStruggleWords leaves out a word until it has been typed often enough',
 // a gap of a second or more, slower than anything really typed.
 test('rankStruggleWords ignores occurrences where a letter was held down', () => {
   const walking = enough({ ...instance('wr', [1500]), held: true });
-  assert.deepEqual(rankStruggleWords([...walking, ...enough(instance('the', [50]))]).map((r) => r.word), ['the']);
+  assert.deepEqual(
+    rankStruggleWords([...walking, ...enough(instance('the', [50]))]).map((r) => r.word),
+    ['the'],
+  );
 });
 
 // "m" retyped after a pause has a gap to its first attempt, but most of the

@@ -1,6 +1,6 @@
 import { viewSceneId } from '../scenes';
 import type { InsightsUpdate } from '../tabs/insights';
-import { setUpBarChart, type ReadoutText } from './barChart';
+import { type ReadoutText, setUpBarChart } from './barChart';
 import { find, findAll, setUpButtonGroup } from './dom';
 import { setUpCheckbox, wordView } from './filters';
 
