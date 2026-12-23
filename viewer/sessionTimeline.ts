@@ -1,8 +1,9 @@
 import { readFileSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
-import { decodeHeader, decodeRecord, HEADER_LENGTH } from '../src/binaryFormat';
-import { UNKNOWN_CONTEXT } from '../src/activeWindow';
+import { decodeHeader } from '../src/binaryFormat';
+import { UNKNOWN_CONTEXT, type WindowContext } from '../src/activeWindow';
 import { listSessionFiles } from './sessionFiles';
+import { forEachRecord } from './sessionReader';
 import { programDisplayName, programFoldKey } from './programName';
 
 // How many columns the activity strip on a file row is drawn with. Fixed rather
@@ -70,12 +71,8 @@ function fileSize(filePath: string): number {
   }
 }
 
-// Deliberately not built on readSessionFile: that reader folds context records
-// into each event's `context` and then discards them, which erases every window
-// the user passed through without typing — 78% of the records in a real capture,
-// and precisely what this tab exists to show. It also drops the header version.
-// Both readers share the same decodeRecord primitive, so the wire format still
-// has exactly one definition.
+// Not built on readSessionFile, which only returns key events: most windows are
+// passed through without typing, and this tab exists to show those too.
 export function readSessionTimeline(filePath: string): SessionFile {
   const fileName = basename(filePath);
   const fileBytes = fileSize(filePath);
@@ -83,7 +80,7 @@ export function readSessionTimeline(filePath: string): SessionFile {
   let header: ReturnType<typeof decodeHeader>;
   try {
     buf = readFileSync(filePath);
-    header = decodeHeader(buf.subarray(0, HEADER_LENGTH));
+    header = decodeHeader(buf);
   } catch (err) {
     // A zero-length file, a stray non-.klog, or one deleted mid-read. The
     // aggregate pipeline skips these silently; a file viewer shows them,
@@ -94,68 +91,39 @@ export function readSessionTimeline(filePath: string): SessionFile {
 
   const spans: ContextSpan[] = [];
   const foldKeys = new Set<string>();
-  let offset = HEADER_LENGTH;
-  let cumulativeMs = 0;
+  let endEpochMs = header.startEpochMs;
   let totalRecords = 0;
   let keyPresses = 0;
   let repeats = 0;
   let keyUps = 0;
   let contextSwitches = 0;
-  // Key presses keyed on absolute ms, bucketed only once the file's full span
-  // is known — the last record's time is what sets the strip's right edge.
+  // Bucketed only once the end of the file, the strip's right edge, is known.
   const pressTimes: number[] = [];
   let current: ContextSpan | null = null;
 
-  while (offset < buf.length) {
-    let decoded: ReturnType<typeof decodeRecord>;
-    try {
-      decoded = decodeRecord(buf, offset);
-    } catch (err) {
-      // Same truncated-tail handling as sessionReader: a crash or power cut
-      // mid-write must not discard the records decoded before it.
-      if (err instanceof RangeError) {
-        break;
-      }
-      throw err;
-    }
-    cumulativeMs += decoded.record.deltaMs;
-    const absoluteMs = header.startEpochMs + cumulativeMs;
+  function openSpan(context: WindowContext, startMs: number): ContextSpan {
+    const process = programDisplayName(context.process);
+    const span = { startMs, endMs: startMs, process, title: context.title, keyPresses: 0, repeats: 0 };
+    foldKeys.add(programFoldKey(context.process));
+    spans.push(span);
+    return span;
+  }
+
+  forEachRecord(buf, header.startEpochMs, ({ kind, record }, absoluteMs) => {
     totalRecords += 1;
-    offset += decoded.bytesRead;
-
-    if (decoded.kind === 'context') {
+    endEpochMs = absoluteMs;
+    if (kind === 'context') {
       contextSwitches += 1;
-      current = {
-        startMs: absoluteMs,
-        endMs: absoluteMs,
-        process: programDisplayName(decoded.record.process),
-        title: decoded.record.title,
-        keyPresses: 0,
-        repeats: 0,
-      };
-      foldKeys.add(programFoldKey(decoded.record.process));
-      spans.push(current);
-      continue;
+      current = openSpan(record, absoluteMs);
+      return;
     }
 
-    if (current === null) {
-      // A key event before any context record — every event in a v1 file, and
-      // the first few of a v2 file written before the window poller reported.
-      current = {
-        startMs: absoluteMs,
-        endMs: absoluteMs,
-        process: programDisplayName(UNKNOWN_CONTEXT.process),
-        title: UNKNOWN_CONTEXT.title,
-        keyPresses: 0,
-        repeats: 0,
-      };
-      foldKeys.add(programFoldKey(UNKNOWN_CONTEXT.process));
-      spans.push(current);
-    }
-
-    if (decoded.record.eventType === 'up') {
+    // Keys pressed before the first window was recorded, which in a v1 file is
+    // all of them.
+    current ??= openSpan(UNKNOWN_CONTEXT, absoluteMs);
+    if (record.eventType === 'up') {
       keyUps += 1;
-    } else if (decoded.record.isRepeat) {
+    } else if (record.isRepeat) {
       repeats += 1;
       current.repeats += 1;
     } else {
@@ -164,9 +132,8 @@ export function readSessionTimeline(filePath: string): SessionFile {
       pressTimes.push(absoluteMs);
     }
     current.endMs = absoluteMs;
-  }
+  });
 
-  const endEpochMs = header.startEpochMs + cumulativeMs;
   return {
     kind: 'ok',
     fileName,

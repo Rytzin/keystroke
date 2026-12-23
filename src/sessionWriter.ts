@@ -3,18 +3,12 @@ import { join } from 'node:path';
 import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from './binaryFormat';
 import type { WindowContext } from './activeWindow';
 
-export interface RawKeyEvent {
-  eventType: 'down' | 'up';
-  isRepeat: boolean;
-  shift: boolean;
-  ctrl: boolean;
-  alt: boolean;
-  meta: boolean;
-  keycode: number;
-}
+// A key event as the hook reports it. The writer adds the time.
+export type RawKeyEvent = Omit<KeyEventRecord, 'deltaMs'>;
 
 const FLUSH_EVENT_COUNT = 50;
 const FLUSH_INTERVAL_MS = 1000;
+const NS_PER_MS = 1_000_000n;
 
 export class SessionWriter {
   private readonly directory: string;
@@ -22,7 +16,7 @@ export class SessionWriter {
   private fd: number | null = null;
   private filePath: string | null = null;
   private buffer: Buffer[] = [];
-  private lastEventMonotonicNs: bigint = 0n;
+  private lastRecordNs: bigint = 0n;
   private timer: NodeJS.Timeout | null = null;
 
   constructor(directory: string, clockFn: () => bigint = process.hrtime.bigint) {
@@ -36,36 +30,35 @@ export class SessionWriter {
     this.filePath = join(this.directory, `${isoLike}.klog`);
     this.fd = openSync(this.filePath, 'a');
     writeSync(this.fd, encodeHeader(startEpochMs));
-    this.lastEventMonotonicNs = this.clockFn();
+    this.lastRecordNs = this.clockFn();
     this.timer = setInterval(() => this.flush(), FLUSH_INTERVAL_MS);
   }
 
   recordEvent(event: RawKeyEvent): void {
-    if (this.fd === null) {
-      throw new Error('SessionWriter has not been started or has been stopped');
-    }
-    const record: KeyEventRecord = { ...event, deltaMs: this.consumeDeltaMs() };
-    this.buffer.push(encodeEvent(record));
-    if (this.buffer.length >= FLUSH_EVENT_COUNT) {
-      this.flush();
-    }
+    this.append(encodeEvent({ ...event, deltaMs: this.consumeDeltaMs() }));
   }
 
   recordContext(context: WindowContext): void {
+    this.append(encodeContextRecord({ ...context, deltaMs: this.consumeDeltaMs() }));
+  }
+
+  private append(record: Buffer): void {
     if (this.fd === null) {
       throw new Error('SessionWriter has not been started or has been stopped');
     }
-    this.buffer.push(encodeContextRecord({ ...context, deltaMs: this.consumeDeltaMs() }));
+    this.buffer.push(record);
     if (this.buffer.length >= FLUSH_EVENT_COUNT) {
       this.flush();
     }
   }
 
+  // Moves on by whole milliseconds only, so the part that was rounded off
+  // counts towards the next record. Dropping it would make a session's clock
+  // run slow by about half a millisecond for every record.
   private consumeDeltaMs(): number {
-    const nowNs = this.clockFn();
-    const deltaMs = Math.floor(Number(nowNs - this.lastEventMonotonicNs) / 1_000_000);
-    this.lastEventMonotonicNs = nowNs;
-    return deltaMs;
+    const elapsedMs = (this.clockFn() - this.lastRecordNs) / NS_PER_MS;
+    this.lastRecordNs += elapsedMs * NS_PER_MS;
+    return Number(elapsedMs);
   }
 
   flush(): void {

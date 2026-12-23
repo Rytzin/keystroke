@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { decodeHeader, decodeRecord, type KeyEventRecord, HEADER_LENGTH } from '../src/binaryFormat';
+import { decodeHeader, decodeRecord, HEADER_LENGTH, type DecodedRecord, type KeyEventRecord } from '../src/binaryFormat';
 import { keycodeName } from './keycodeNames';
 import { UNKNOWN_CONTEXT, type WindowContext } from '../src/activeWindow';
 
@@ -8,39 +8,48 @@ export interface DecodedEvent extends KeyEventRecord {
   context: WindowContext;
 }
 
-export function readSessionFile(filePath: string): { startEpochMs: number; events: DecodedEvent[] } {
-  const buf = readFileSync(filePath);
-  const header = decodeHeader(buf.subarray(0, HEADER_LENGTH));
-  const events: DecodedEvent[] = [];
+// Calls `visit` with each record of a .klog, in order, and the time it was
+// written. A callback, because a generator made decoding about 40% slower.
+export function forEachRecord(
+  buf: Buffer,
+  startEpochMs: number,
+  visit: (decoded: DecodedRecord, absoluteMs: number) => void,
+): void {
   let offset = HEADER_LENGTH;
-  let cumulativeMs = 0;
-  // Files written before context capture existed (or a v2 file with no
-  // window switches yet) never hit the 'context' branch below, so every
-  // event in them naturally stays stamped 'Unknown'.
-  let currentContext: WindowContext = UNKNOWN_CONTEXT;
+  let absoluteMs = startEpochMs;
   while (offset < buf.length) {
-    let decoded: ReturnType<typeof decodeRecord>;
+    let decoded: DecodedRecord;
     try {
       decoded = decodeRecord(buf, offset);
     } catch (err) {
-      // A record (fixed header or variable-length delta/string fields) can
-      // be cut short at the tail of the file (e.g. a crash or power-cut
-      // mid-write). Treat any decode failure there as a truncated trailing
-      // record rather than letting it discard every event decoded so far.
+      // A crash or power cut can leave half a record at the end of the file.
+      // Everything before it is still good.
       if (err instanceof RangeError) {
-        break;
+        return;
       }
       throw err;
     }
-    cumulativeMs += decoded.record.deltaMs;
-    if (decoded.kind === 'context') {
-      currentContext = { process: decoded.record.process, title: decoded.record.title };
-    } else {
-      events.push({ ...decoded.record, absoluteMs: header.startEpochMs + cumulativeMs, context: currentContext });
-    }
+    absoluteMs += decoded.record.deltaMs;
     offset += decoded.bytesRead;
+    visit(decoded, absoluteMs);
   }
-  return { startEpochMs: header.startEpochMs, events };
+}
+
+export function readSessionFile(filePath: string): { startEpochMs: number; events: DecodedEvent[] } {
+  const buf = readFileSync(filePath);
+  const { startEpochMs } = decodeHeader(buf);
+  const events: DecodedEvent[] = [];
+  // Files from before windows were recorded have no context records, so all
+  // their events stay "Unknown".
+  let context: WindowContext = UNKNOWN_CONTEXT;
+  forEachRecord(buf, startEpochMs, ({ kind, record }, absoluteMs) => {
+    if (kind === 'context') {
+      context = { process: record.process, title: record.title };
+    } else {
+      events.push({ ...record, absoluteMs, context });
+    }
+  });
+  return { startEpochMs, events };
 }
 
 export function formatEvent(event: DecodedEvent): string {

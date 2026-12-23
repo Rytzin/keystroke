@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionWriter } from '../src/sessionWriter';
 import { decodeHeader, decodeEvent } from '../src/binaryFormat';
+import { readSessionTimeline, type ReadableSessionFile } from '../viewer/sessionTimeline';
 
 function makeFakeClock(startNs: bigint, stepNs: bigint) {
   let current = startNs;
@@ -125,6 +126,22 @@ test('throws when recordEvent is called after stop', () => {
       }),
       /SessionWriter has not been started or has been stopped/,
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('fractions of a millisecond carry over, so a long session does not lose time', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-test-'));
+  try {
+    const writer = new SessionWriter(dir, makeFakeClock(0n, 1_500_000n)); // 1.5 ms per call
+    writer.start();
+    for (let i = 0; i < 4; i++) {
+      writer.recordContext({ process: 'Code.exe', title: '' });
+    }
+    writer.stop();
+    const { startEpochMs, endEpochMs } = readSessionTimeline(writer.getFilePath()) as ReadableSessionFile;
+    assert.equal(endEpochMs - startEpochMs, 6);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
