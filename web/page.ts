@@ -374,7 +374,7 @@ function renderSessionRow(file: SessionFile, sheet: SpanIconSheet, budget: numbe
 function renderSessionsPanel(data: DashboardData): string {
   const files = data.sessions ?? [];
   if (files.length === 0) {
-    return `<p class="coming-soon">No capture files yet. Run <span class="session-name">View Keystrokes.bat</span> and they will show up here.</p>`;
+    return `<p class="coming-soon">No capture files yet. Run <span class="session-name">npm start</span> on Windows and they will show up here.</p>`;
   }
   const sheet = new SpanIconSheet(data.programIcons ?? new Map());
   const readable = files.filter((file): file is ReadableSessionFile => file.kind === 'ok');

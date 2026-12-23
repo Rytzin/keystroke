@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, utimesSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from '../src/binaryFormat';
+import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { startServer, buildDashboardHtml, resetDashboardMemo } from '../web/server';
 import { parseDateRange } from '../viewer/dateRange';
@@ -517,6 +518,60 @@ test('the range-independent base is cached across range switches: appending to a
 
     resetDashboardMemo();
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// fetch() refuses to send a forged Host header, so these go through node:http.
+async function withServer(run: (get: (path: string, host?: string) => Promise<number>) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-server-test-'));
+  const server = startServer(dir, 0);
+  try {
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const { port } = server.address() as AddressInfo;
+    await run(
+      (path, host = `localhost:${port}`) =>
+        new Promise((resolve, reject) => {
+          const req = request({ host: 'localhost', port, path, headers: { Host: host } }, (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode ?? 0));
+          });
+          req.on('error', reject);
+          req.end();
+        }),
+    );
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('startServer survives a request target that is not a valid URL', async () => {
+  await withServer(async (get) => {
+    assert.equal(await get('//'), 404);
+    assert.equal(await get('/'), 200, 'the server is still up afterwards');
+  });
+});
+
+test('startServer refuses requests addressed to any other site, so a website cannot rebind its domain to it', async () => {
+  await withServer(async (get) => {
+    assert.equal(await get('/', 'evil.example:5347'), 403);
+    assert.equal(await get('/insights', 'localhost.evil.example'), 403);
+    assert.equal(await get('/', '127.0.0.1:5347'), 200);
+    assert.equal(await get('/', '[::1]:5347'), 200);
+    assert.equal(await get('/', 'LOCALHOST'), 200);
+  });
+});
+
+test('startServer sends a policy that blocks the page from contacting anything else', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-server-test-'));
+  const server = startServer(dir, 0);
+  try {
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const response = await fetch(`http://localhost:${(server.address() as AddressInfo).port}/`);
+    assert.match(response.headers.get('content-security-policy') ?? '', /default-src 'none'.*connect-src 'self'/);
+  } finally {
+    server.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
   computeFileContribution,
@@ -82,7 +82,7 @@ export function loadCacheFile(cachePath: string): CacheData {
   }
   try {
     const parsed = JSON.parse(readFileSync(cachePath, 'utf8'));
-    if (parsed && parsed.version === CACHE_VERSION && typeof parsed.files === 'object') {
+    if (parsed && parsed.version === CACHE_VERSION && parsed.files && typeof parsed.files === 'object') {
       return parsed as CacheData;
     }
     // A missing/older version (1, from before per-program tracking existed;
@@ -96,8 +96,18 @@ export function loadCacheFile(cachePath: string): CacheData {
   }
 }
 
+// The cache only saves time, so failing to write it (a full disk, a read-only
+// folder) must not cost the user the page. Written to a temporary file first,
+// so a crash halfway or a second viewer never sees half a cache.
 export function saveCacheFile(cachePath: string, data: CacheData): void {
-  writeFileSync(cachePath, JSON.stringify(data));
+  const tempPath = `${cachePath}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tempPath, JSON.stringify(data));
+    renameSync(tempPath, cachePath);
+  } catch (err) {
+    console.warn('Could not save the aggregate cache:', err);
+    rmSync(tempPath, { force: true });
+  }
 }
 
 // Loads every session file's contribution, reusing a disk-persisted per-file

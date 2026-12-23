@@ -1,11 +1,6 @@
-// uiohook-napi's keycode field is a Windows Set-1 keyboard scan code: a
-// single byte for most keys, or 0xE0 followed by a byte for "extended"
-// keys (arrows, right-side modifiers, navigation cluster). It's stored as
-// one 2-byte field rather than separate vkey/scancode fields because the
-// library exposes only this single value, and it already tells left and
-// right modifiers apart (Ctrl = 0x001D vs CtrlRight = 0x0E1D), which is all
-// the separate fields plus an extended-key flag were for. Same 3-byte record
-// size either way.
+// Key names for the codes uiohook-napi reports: Set-1 keyboard scan codes, one
+// byte for most keys plus a prefix byte for the "extended" ones (arrows, the
+// navigation cluster, right-side modifiers).
 
 const BASE_KEY_NAMES: Record<number, string> = {
   0x01: 'Esc',
@@ -99,6 +94,7 @@ const EXTENDED_KEY_NAMES: Record<number, string> = {
   0x1c: 'NumpadEnter',
   0x1d: 'RightCtrl',
   0x35: 'Numpad/',
+  0x37: 'PrintScreen',
   0x38: 'RightAlt',
   0x47: 'Home',
   0x48: 'Up',
@@ -115,11 +111,27 @@ const EXTENDED_KEY_NAMES: Record<number, string> = {
   0x5d: 'Menu',
 };
 
-export function keycodeName(keycode: number): string {
-  const highByte = (keycode >> 8) & 0xff;
+// The library is inconsistent about the prefix: 0xE0 for the arrows, 0x0E for
+// the other extended keys, and 0xEE for the numpad with Num Lock off.
+function lookUpName(keycode: number): string | undefined {
   const lowByte = keycode & 0xff;
-  const name = highByte === 0xe0 ? EXTENDED_KEY_NAMES[lowByte] : highByte === 0 ? BASE_KEY_NAMES[lowByte] : undefined;
-  return name ?? `0x${keycode.toString(16).padStart(4, '0')}`;
+  switch (keycode >> 8) {
+    case 0x00:
+      return BASE_KEY_NAMES[lowByte];
+    case 0x0e:
+    case 0xe0:
+      return EXTENDED_KEY_NAMES[lowByte];
+    case 0xee: {
+      const name = EXTENDED_KEY_NAMES[lowByte];
+      return name && `Numpad${name}`;
+    }
+    default:
+      return undefined;
+  }
+}
+
+export function keycodeName(keycode: number): string {
+  return lookUpName(keycode) ?? `0x${keycode.toString(16).padStart(4, '0')}`;
 }
 
 export const SPACE_KEYCODE = 0x0039;

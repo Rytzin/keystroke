@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from '../src/binaryFormat';
@@ -495,6 +495,30 @@ test('buildCachedAggregateSummary skips an unreadable file, keeps the good data,
 
     // Second build is served from the cache and skips the same files.
     assert.deepEqual(buildCachedAggregateSummary(dir), expected);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a cache that cannot be written costs nothing but time', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    writeTwoFiles(dir);
+    // A directory in the cache file's place makes every write to it fail.
+    mkdirSync(join(defaultCachePath(dir), 'in-the-way'), { recursive: true });
+    assert.equal(buildCachedAggregateSummary(dir).sessionCount, 2);
+    assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith('.tmp')), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a cache of the right version but the wrong shape is rebuilt', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'klog-cache-test-'));
+  try {
+    writeTwoFiles(dir);
+    writeFileSync(defaultCachePath(dir), JSON.stringify({ version: CACHE_VERSION, files: null }));
+    assert.equal(buildCachedAggregateSummary(dir).sessionCount, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

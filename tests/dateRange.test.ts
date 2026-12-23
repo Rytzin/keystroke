@@ -14,6 +14,21 @@ test('parseDateRange maps from to local start-of-day and to to local end-of-day'
   assert.equal(range.toMs, new Date(2026, 7, 30, 23, 59, 59, 999).getTime());
 });
 
+test('parseDateRange ends a day at midnight even when daylight saving makes it 23 or 25 hours', () => {
+  const originalTz = process.env.TZ;
+  process.env.TZ = 'Australia/Sydney';
+  try {
+    // Clocks go back on 5 April 2026 and forward on 4 October 2026.
+    for (const [day, hours] of [['2026-04-05', 25], ['2026-10-04', 23]] as const) {
+      const { fromMs, toMs } = parseDateRange(new URLSearchParams(`from=${day}&to=${day}`));
+      assert.equal((toMs! + 1 - fromMs!) / 3_600_000, hours);
+    }
+  } finally {
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+  }
+});
+
 test('parseDateRange leaves a bound open when its param is missing', () => {
   const onlyFrom = parseDateRange(new URLSearchParams('from=2026-08-30'));
   assert.equal(onlyFrom.fromMs, new Date(2026, 7, 30, 0, 0, 0, 0).getTime());

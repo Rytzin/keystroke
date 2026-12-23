@@ -26,6 +26,12 @@ function parseLocalDay(value: string): Date | null {
   return date;
 }
 
+// The millisecond before the next local midnight. Not "plus 24 hours": a day is
+// 23 or 25 hours long when daylight saving changes.
+function endOfDay(day: Date): number {
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime() - 1;
+}
+
 // Reads `from`/`to` query params as local calendar days: `from` becomes that
 // day's start, `to` becomes that day's end (23:59:59.999), so a range naming
 // the same day both ways still includes every session that started that day.
@@ -40,7 +46,7 @@ export function parseDateRange(params: URLSearchParams): DateRange {
 
   return {
     fromMs: fromDate !== null ? fromDate.getTime() : null,
-    toMs: toDate !== null ? toDate.getTime() + 24 * 60 * 60 * 1000 - 1 : null,
+    toMs: toDate !== null ? endOfDay(toDate) : null,
   };
 }
 

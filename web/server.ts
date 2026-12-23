@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -259,44 +259,79 @@ function buildInsightsJson(sessionsDir: string, range: DateRange): string {
   return json;
 }
 
+// Only a page on this machine may read the dashboard. Binding to localhost
+// already keeps other computers out, but not other websites: one can point its
+// own domain at 127.0.0.1 (DNS rebinding) and have the visitor's browser fetch
+// this server as if it were that site. The browser still sends the site's name
+// in Host, so checking it closes that hole.
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function isLocalHost(host: string | undefined): boolean {
+  return LOCAL_HOSTNAMES.has((host ?? '').replace(/:\d+$/, '').toLowerCase());
+}
+
+// Everything the page needs is inlined or served from here, so the policy
+// blocks every other request. It backs up the promise that nothing typed ever
+// leaves the computer, even if some markup escaping were to be missed.
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': [
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+    'img-src data:',
+    'font-src data:',
+    "connect-src 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; '),
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+};
+
+const PLAIN_TEXT = 'text/plain; charset=utf-8';
+
+interface Route {
+  contentType: string;
+  render(sessionsDir: string, range: DateRange): string;
+}
+
+const ROUTES = new Map<string, Route>([
+  ['/', { contentType: 'text/html; charset=utf-8', render: buildDashboardHtml }],
+  // Only the Insights panel's own markup, so picking a new date range doesn't
+  // resend the whole page.
+  ['/insights', { contentType: 'application/json; charset=utf-8', render: buildInsightsJson }],
+]);
+
+function handleRequest(sessionsDir: string, req: IncomingMessage, res: ServerResponse): void {
+  function send(status: number, contentType: string, body: string): void {
+    res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': contentType });
+    res.end(body);
+  }
+
+  if (!isLocalHost(req.headers.host)) {
+    send(403, PLAIN_TEXT, 'Forbidden');
+    return;
+  }
+  // Split by hand rather than with new URL(), which throws on a request target
+  // like "//" and would take the process down with it.
+  const [pathname, query = ''] = (req.url ?? '/').split('?', 2);
+  const route = req.method === 'GET' ? ROUTES.get(pathname) : undefined;
+  if (route === undefined) {
+    send(404, PLAIN_TEXT, 'Not found');
+    return;
+  }
+  try {
+    send(200, route.contentType, route.render(sessionsDir, parseDateRange(new URLSearchParams(query))));
+  } catch (err) {
+    console.error(`Failed to render ${pathname}:`, err);
+    send(500, PLAIN_TEXT, 'Failed to render the dashboard');
+  }
+}
+
 export function startServer(sessionsDir: string, port: number = DEFAULT_PORT): Server {
-  const server = createServer((req, res) => {
-    // The base URL is a placeholder: only the pathname/search of req.url is
-    // ever read below, so what it resolves against doesn't matter.
-    const url = new URL(req.url ?? '/', 'http://localhost');
-    if (req.method === 'GET' && url.pathname === '/') {
-      try {
-        const range = parseDateRange(url.searchParams);
-        const html = buildDashboardHtml(sessionsDir, range);
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(html);
-      } catch (err) {
-        console.error('Failed to render dashboard:', err);
-        res.writeHead(500, { 'Content-Type': 'text/plain' });
-        res.end('Failed to render dashboard');
-      }
-      return;
-    }
-    // Backs the range control's client-side swap (RANGE_CONTROL_SCRIPT in
-    // pageScript.ts): the Insights panel's own markup, not a full page, so
-    // picking a new range costs a few hundred KB instead of the whole
-    // dashboard.
-    if (req.method === 'GET' && url.pathname === '/insights') {
-      try {
-        const range = parseDateRange(url.searchParams);
-        const json = buildInsightsJson(sessionsDir, range);
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(json);
-      } catch (err) {
-        console.error('Failed to render insights:', err);
-        res.writeHead(500, { 'Content-Type': 'text/plain' });
-        res.end('Failed to render insights');
-      }
-      return;
-    }
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
-    res.end('Not found');
-  });
+  const server = createServer((req, res) => handleRequest(sessionsDir, req, res));
   server.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {
       console.error(`Dashboard already running at http://localhost:${port}`);
