@@ -1,28 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  resolveProgramIcons,
-  iconCacheDir,
-  iconCacheKey,
-  extractIconsWithPowerShell,
-  resolvePowerShellCommand,
-  resetPowerShellProbe,
-  type IconExtractor,
-} from '../viewer/programIcon';
+import { resolveProgramIcons, iconCacheDir, iconCacheKey, extractIconsWithPowerShell, resolvePowerShellCommand, resetPowerShellProbe, type IconExtractor } from '../viewer/programIcon';
 import { ProgramPathStore } from '../src/programPaths';
-
-function tempDir(): string {
-  return mkdtempSync(join(tmpdir(), 'klog-icon-'));
-}
-
-// A 1x1 PNG — small, and real enough to prove the bytes survive the round trip.
-const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-  'base64',
-);
+import { PNG, tempDir } from './helpers';
 
 function neverCalled(): IconExtractor {
   return () => {
@@ -160,4 +142,19 @@ test('extraction availability follows PowerShell, not the platform name', () => 
   if (command !== null) {
     assert.doesNotThrow(() => extractIconsWithPowerShell(new Map([['nope.exe', 'C:\\nope.exe']]), command));
   }
+});
+
+test('a failed extraction marks no program as icon-less, so a later render tries again', () => {
+  const dir = tempDir();
+  const store = new ProgramPathStore(dir);
+  store.record('opera.exe', 'C:\\opera\\opera.exe');
+  store.record('code.exe', 'C:\\code\\code.exe');
+
+  const icons = resolveProgramIcons(dir, ['opera', 'code'], () => {
+    throw new Error('Icon extraction batch failed');
+  });
+
+  assert.equal(icons.size, 0);
+  const cached = existsSync(iconCacheDir(dir)) ? readdirSync(iconCacheDir(dir)) : [];
+  assert.deepEqual(cached, [], 'a later render must be able to retry');
 });

@@ -1,13 +1,12 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { SessionWriter } from '../src/sessionWriter';
 import { startContextPolling, CONTEXT_POLL_INTERVAL_MS } from '../src/hook';
 import { decodeRecord, HEADER_LENGTH, type ContextRecord } from '../src/binaryFormat';
 import type { WindowContext } from '../src/activeWindow';
 import { ProgramPathStore } from '../src/programPaths';
+import { tempDir } from './helpers';
 
 // startContextPolling is tested in isolation, with an injected reader and
 // mocked timers, rather than through startCapture — startCapture also wires
@@ -29,7 +28,7 @@ function readContextRecords(filePath: string): ContextRecord[] {
 }
 
 test('startContextPolling samples immediately, writes only on change, and stops cleanly', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'klog-hook-test-'));
+  const dir = tempDir();
   mock.timers.enable({ apis: ['setInterval'] });
   try {
     const writer = new SessionWriter(dir);
@@ -59,12 +58,11 @@ test('startContextPolling samples immediately, writes only on change, and stops 
     );
   } finally {
     mock.timers.reset();
-    rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test('startContextPolling records each program path so icons can be resolved later', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'klog-hook-paths-'));
+  const dir = tempDir();
   mock.timers.enable({ apis: ['setInterval'] });
   try {
     const writer = new SessionWriter(dir);
@@ -94,12 +92,11 @@ test('startContextPolling records each program path so icons can be resolved lat
     });
   } finally {
     mock.timers.reset();
-    rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test('startContextPolling works without a path store, keeping it optional', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'klog-hook-nostore-'));
+  const dir = tempDir();
   mock.timers.enable({ apis: ['setInterval'] });
   try {
     const writer = new SessionWriter(dir);
@@ -111,6 +108,5 @@ test('startContextPolling works without a path store, keeping it optional', () =
     assert.deepEqual(readContextRecords(writer.getFilePath()).map((r) => r.process), ['opera.exe']);
   } finally {
     mock.timers.reset();
-    rmSync(dir, { recursive: true, force: true });
   }
 });

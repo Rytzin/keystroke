@@ -1,18 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { loadFontFaceCss } from '../web/fonts';
 import { buildDashboardHtml } from '../web/server';
+import { tempDir } from './helpers';
 
 function withEmptyDir(run: (dir: string) => void): void {
-  const dir = mkdtempSync(join(tmpdir(), 'klog-fonts-test-'));
-  try {
-    run(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const dir = tempDir();
+  run(dir);
 }
 
 test('every bundled font face is embedded as real WOFF2 data', () => {

@@ -15,7 +15,9 @@
     "src/**/*.ts",
     "viewer/**/*.ts",
     "web/**/*.ts",
-    "tests/**/*.ts"
+    "tests/**/*.ts",
+    "e2e/**/*.ts",
+    "*.config.ts"
   ],
   "exclude": [
     "web/client"

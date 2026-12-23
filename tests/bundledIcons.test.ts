@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { withBundledIcons } from '../viewer/bundledIcons';
+import { tempDir } from './helpers';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -44,12 +44,12 @@ test('only the requested programs are added, and the input map is not changed', 
 });
 
 test('a program name cannot reach a file outside the icon folder', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'klog-bundled-'));
+  const dir = tempDir();
   writeFileSync(join(dir, 'secret.png'), 'secret');
 
   assert.equal(withBundledIcons(new Map(), ['../secret'], join(dir, 'icons')).size, 0);
 });
 
 test('a missing icon folder means no icons, not an error', () => {
-  assert.equal(withBundledIcons(new Map(), ['chrome'], join(tmpdir(), 'no-such-folder')).size, 0);
+  assert.equal(withBundledIcons(new Map(), ['chrome'], join(tempDir(), 'missing')).size, 0);
 });
