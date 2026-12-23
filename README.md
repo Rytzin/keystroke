@@ -21,7 +21,7 @@ This is a keylogger, so it's worth being upfront about what that means. It recor
 
 Everything is saved in the `sessions/` folder on my own computer, and none of it is encrypted. Along with the recordings, that folder holds a cache of the words I've typed and the locations of the programs I use. None of it gets uploaded, the dashboard can only be opened from the same computer, and it makes no outside requests at all. Even its fonts are included in this repo.
 
-To stop recording, press `Ctrl+C` or run `scripts\stop-capture.ps1`. To delete everything it has recorded, stop it first and then delete the `sessions/` folder.
+To stop recording, press `Ctrl+C` or run `npm run stop`. To delete everything it has recorded, stop it first and then delete the `sessions/` folder.
 
 > [!WARNING]
 > Only run this on your own computer, and keep `sessions/` out of anything that syncs or gets shared. Anyone who can open that folder can read everything you typed.
@@ -84,7 +84,7 @@ scripts\stop-capture.ps1        # stop it now
 scripts\uninstall-startup.ps1   # remove it from login
 ```
 
-This starts recording every time you log in, with no window open to remind you that it's running. While it's on there will be a `keystroke.pid` file in the project folder, and any messages or errors go to `keystroke.log`. Uninstalling only stops it from starting next time, so run `stop-capture.ps1` too if it's already going.
+This starts recording every time you log in, with no window open to remind you that it's running. Any messages or errors go to `keystroke.log`, and starting it a second time tells you it's already going. Uninstalling only stops it from starting next time, so run `stop-capture.ps1` too if it's already going.
 
 If Windows refuses to run the scripts, put `powershell -ExecutionPolicy Bypass -File` in front of them.
 

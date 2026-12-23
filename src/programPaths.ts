@@ -1,6 +1,7 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 export const PROGRAM_PATHS_FILENAME = '.program-paths.json';
 
@@ -95,45 +96,43 @@ export interface RunningProgram {
   path: string;
 }
 
-export type RunningProgramLister = () => RunningProgram[];
+export type RunningProgramLister = () => Promise<RunningProgram[]>;
 
-export function listRunningPrograms(): RunningProgram[] {
+export async function listRunningPrograms(): Promise<RunningProgram[]> {
   if (process.platform !== 'win32') {
     return [];
   }
-  try {
-    const stdout = execFileSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Get-Process | Where-Object Path | Select-Object -Property Name, Path -Unique | ConvertTo-Json -Compress',
-      ],
-      { encoding: 'utf8', timeout: 15_000, windowsHide: true },
-    );
-    const parsed: unknown = JSON.parse(stdout.trim() || '[]');
-    // ConvertTo-Json emits a bare object, not an array, for a single process.
-    const rows = Array.isArray(parsed) ? parsed : [parsed];
-    return rows.flatMap((row) => {
-      const { Name, Path } = (row ?? {}) as { Name?: unknown; Path?: unknown };
-      return typeof Name === 'string' && typeof Path === 'string' ? [{ name: Name, path: Path }] : [];
-    });
-  } catch {
-    return [];
-  }
+  const { stdout } = await promisify(execFile)(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Get-Process | Where-Object Path | Select-Object -Property Name, Path -Unique | ConvertTo-Json -Compress',
+    ],
+    { encoding: 'utf8', timeout: 15_000, windowsHide: true },
+  );
+  const parsed: unknown = JSON.parse(stdout.trim() || '[]');
+  // ConvertTo-Json emits a bare object, not an array, for a single process.
+  const rows = Array.isArray(parsed) ? parsed : [parsed];
+  return rows.flatMap((row) => {
+    const { Name, Path } = (row ?? {}) as { Name?: unknown; Path?: unknown };
+    return typeof Name === 'string' && typeof Path === 'string' ? [{ name: Name, path: Path }] : [];
+  });
 }
 
-// One-shot at capture startup: without it the path map only fills in as the
-// user happens to switch apps, so nothing the user is *already* running would
-// get an icon until they next alt-tabbed to it. Purely best-effort — record()
-// keeps whatever the capture loop found first.
-export function backfillRunningPrograms(
+// Run once when capture starts. Without it the path map only fills in as the
+// user switches programs, so whatever is already running would have no icon.
+// Asynchronous because key presses are timed when this thread handles them:
+// waiting here for PowerShell would hold up every key typed meanwhile and then
+// record them all as typed at once.
+export async function backfillRunningPrograms(
   store: ProgramPathStore,
   lister: RunningProgramLister = listRunningPrograms,
-): void {
+): Promise<void> {
   try {
-    store.recordMany(lister().map(({ name, path }) => [/\.exe$/i.test(name) ? name : `${name}.exe`, path] as const));
+    const programs = await lister();
+    store.recordMany(programs.map(({ name, path }) => [/\.exe$/i.test(name) ? name : `${name}.exe`, path] as const));
   } catch {
     // Icons are decoration; a failed backfill must never stop capture.
   }

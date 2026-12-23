@@ -99,11 +99,11 @@ test('readProgramPaths returns an empty map when no file exists yet', () => {
   assert.deepEqual(readProgramPaths(tempSessionsDir()), {});
 });
 
-test('backfillRunningPrograms seeds paths for apps that are already running', () => {
+test('backfillRunningPrograms seeds paths for apps that are already running', async () => {
   const dir = tempSessionsDir();
   const store = new ProgramPathStore(dir);
 
-  backfillRunningPrograms(store, () => [
+  await backfillRunningPrograms(store, async () => [
     { name: 'Discord', path: 'C:\\d\\Discord.exe' },
     { name: 'opera', path: 'C:\\o\\opera.exe' },
   ]);
@@ -114,32 +114,30 @@ test('backfillRunningPrograms seeds paths for apps that are already running', ()
   });
 });
 
-test('backfillRunningPrograms never overwrites a path the capture loop already recorded', () => {
+test('backfillRunningPrograms never overwrites a path the capture loop already recorded', async () => {
   const dir = tempSessionsDir();
   const store = new ProgramPathStore(dir);
   store.record('opera.exe', 'C:\\real\\opera.exe');
 
-  backfillRunningPrograms(store, () => [{ name: 'opera', path: 'C:\\stale\\opera.exe' }]);
+  await backfillRunningPrograms(store, async () => [{ name: 'opera', path: 'C:\\stale\\opera.exe' }]);
 
   assert.deepEqual(store.entries(), { 'opera.exe': 'C:\\real\\opera.exe' });
 });
 
-test('backfillRunningPrograms tolerates a lister that throws, since it is best-effort', () => {
+test('backfillRunningPrograms tolerates a lister that throws, since it is best-effort', async () => {
   const store = new ProgramPathStore(tempSessionsDir());
 
-  assert.doesNotThrow(() =>
-    backfillRunningPrograms(store, () => {
-      throw new Error('powershell missing');
-    }),
-  );
+  await backfillRunningPrograms(store, async () => {
+    throw new Error('powershell missing');
+  });
   assert.deepEqual(store.entries(), {});
 });
 
-test('listRunningPrograms returns nothing on a non-Windows platform', () => {
+test('listRunningPrograms returns nothing on a non-Windows platform', async () => {
   if (process.platform === 'win32') {
     return;
   }
-  assert.deepEqual(listRunningPrograms(), []);
+  assert.deepEqual(await listRunningPrograms(), []);
 });
 
 test('recordMany persists a whole batch and reports how many were new', () => {
@@ -187,11 +185,11 @@ test('recordMany drops entries with no path', () => {
   assert.deepEqual(store.entries(), { 'a.exe': 'C:\\a.exe' });
 });
 
-test('backfillRunningPrograms records the whole sweep as one batch', () => {
+test('backfillRunningPrograms records the whole sweep as one batch', async () => {
   const dir = tempSessionsDir();
   const store = new ProgramPathStore(dir);
 
-  backfillRunningPrograms(store, () => [
+  await backfillRunningPrograms(store, async () => [
     { name: 'Discord', path: 'C:\\d\\Discord.exe' },
     { name: 'opera', path: 'C:\\o\\opera.exe' },
   ]);
