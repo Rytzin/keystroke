@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DecodedEvent } from '../viewer/sessionReader';
-import { extractWords, extractWordInstances, countWords, topWords } from '../viewer/wordStats';
+import { extractWordInstances, countWords, topWords } from '../viewer/wordStats';
 
 const CONTEXT = { process: 'Unknown', title: '' };
 const OTHER_CONTEXT = { process: 'notepad.exe', title: 'Untitled' };
@@ -20,6 +20,10 @@ function keyDown(keycode: number, absoluteMs: number, overrides: Partial<Decoded
     context: CONTEXT,
     ...overrides,
   };
+}
+
+function extractWords(events: DecodedEvent[]): string[] {
+  return extractWordInstances(events).map((instance) => instance.word);
 }
 
 const H = 0x23;
@@ -206,12 +210,4 @@ test('countWords and topWords tally and rank word frequency', () => {
   assert.equal(counts.get('hi'), 3);
   assert.equal(counts.get('bye'), 2);
   assert.deepEqual(topWords(counts, 1), [{ word: 'hi', count: 3 }]);
-});
-
-test('topWords excludes words in the given exclude set, without them displacing kept entries', () => {
-  const counts = countWords(['the', 'the', 'the', 'hi', 'hi', 'bye']);
-  assert.deepEqual(topWords(counts, 2, new Set(['the'])), [
-    { word: 'hi', count: 2 },
-    { word: 'bye', count: 1 },
-  ]);
 });

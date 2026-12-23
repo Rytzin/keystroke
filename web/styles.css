@@ -1,0 +1,1009 @@
+:root {
+  --radius: 6px;
+  --font-mono: 'Fira Code', 'Cascadia Code', Consolas, monospace;
+  --font-sans: 'Fira Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+body {
+  margin: 0;
+  height: 100vh;
+  /* Phone browsers count the area behind their toolbars in 100vh. */
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--page-pattern) var(--bg);
+  font-family: var(--font-sans);
+  /* Equal-width digits, so figures line up down a column and don't jitter as
+     the readout changes. Monospace is kept for the title and filenames. */
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  overflow: hidden;
+}
+.header-row {
+  display: flex;
+  align-items: baseline;
+  padding: 28px 36px 20px;
+  border-bottom: 1px solid var(--border);
+}
+/* Passes the body's column layout through to the panels, which size
+   themselves with flex: 1. */
+main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* The wheel already shows the tab's name, so its heading exists only for
+   screen readers and document structure. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.title::after {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 1.1em;
+  margin-left: 4px;
+  background: var(--primary);
+  vertical-align: -0.15em;
+}
+.theme-picker {
+  display: flex;
+  align-self: center;
+  margin-left: auto;
+  /* Lines the last dot up with the controls below, past its padding. */
+  margin-right: -6px;
+}
+/* The button is larger than the dot it draws, for an easier target. */
+.theme-dot {
+  width: 28px;
+  height: 28px;
+  padding: 6px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.theme-dot::before {
+  content: '';
+  display: block;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--text-muted);
+  border-radius: 50%;
+  background: var(--swatch);
+}
+.theme-dot[aria-pressed='true']::before {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+.theme-dot:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.range-control {
+  flex: 0 0 auto;
+  align-self: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 24px;
+  margin-bottom: 8px;
+}
+.range-inputs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.range-input-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.range-input-label input[type='date'] {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px 6px;
+}
+.range-input-label input[type='date']:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.range-empty-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+.range-reset {
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-size: inherit;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+/* Set on the Insights tab while a newly picked date range is loading. */
+.tab-panel[aria-busy='true'] {
+  opacity: 0.6;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.tab-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  box-sizing: border-box;
+  /* The sides match the header's, so content lines up with the title. */
+  padding: 10px 36px 170px;
+}
+.tab-panel[data-tab='Graph'] {
+  padding-bottom: 10px;
+}
+.tab-panel[data-tab='Programs'] {
+  justify-content: flex-start;
+}
+.coming-soon {
+  color: var(--text-muted);
+  font-size: 14px;
+  padding: 14px 20px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+.graph-svg {
+  /* The zoom script handles drags and pinches itself. */
+  touch-action: none;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+}
+/* Takes all the space left in the panel; the zoom script then redraws the
+   plot to that shape. The cap stops text ballooning on very tall windows. */
+.chart-svg {
+  flex: 1 1 0;
+  width: 100%;
+  max-height: 760px;
+  cursor: grab;
+}
+.chart-svg.is-panning {
+  cursor: grabbing;
+}
+.chart-svg:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.gridline {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.axis-label {
+  fill: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+.word-label {
+  fill: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  pointer-events: none;
+}
+.bar {
+  fill: var(--primary);
+  cursor: pointer;
+  transition: fill 150ms ease;
+}
+.bar-struggle {
+  fill: var(--accent);
+  cursor: pointer;
+  transition: fill 150ms ease;
+}
+.bar-hit {
+  fill: transparent;
+  pointer-events: all;
+  cursor: pointer;
+}
+.chart-scene.is-hovering .bar-group:not(.is-active) .bar {
+  fill: var(--primary-dim);
+}
+.chart-scene.is-hovering .bar-group:not(.is-active) .bar-struggle {
+  fill: var(--accent-dim);
+}
+.chart-scene.is-hovering .bar-group:not(.is-active) .word-label {
+  fill: var(--text-muted);
+}
+.bar-group.is-active .bar,
+.bar-group.is-active .bar-struggle {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+.bar-readout {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px 32px;
+  min-height: 44px;
+  width: auto;
+  margin-top: 12px;
+  box-sizing: border-box;
+}
+.readout-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 90px;
+}
+.readout-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.readout-value {
+  font-size: 14px;
+  color: var(--text);
+}
+.programs-controls {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+}
+.program-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  box-sizing: border-box;
+}
+.program-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: default;
+}
+.program-icon {
+  /* .program-row is align-items: baseline, which would leave an image
+     hanging below the text — these keep it centred and never squashed. */
+  flex: 0 0 auto;
+  align-self: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+}
+.program-icon-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--tint);
+  font-size: 11px;
+  color: #fff;
+  text-transform: uppercase;
+}
+.program-name {
+  font-size: 14px;
+  color: var(--text);
+  /* Fixed, not a minimum: a long name wraps instead of pushing its row's
+     stats out of line with the columns above and below. */
+  flex: 0 0 200px;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .program-name {
+    transition: color 150ms ease;
+  }
+  .program-icon {
+    transition: opacity 150ms ease;
+  }
+}
+.program-list.is-hovering .program-row:not(.is-active) .program-name {
+  color: var(--text-muted);
+}
+.program-list.is-hovering .program-row:not(.is-active) .program-icon {
+  opacity: 0.45;
+}
+.program-row.is-active {
+  background: var(--surface);
+}
+.program-row:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+/* The fixed basis makes every row drop its stats below the name at the same
+   window width, instead of each row wrapping by its own content. */
+.program-stats {
+  flex: 1 1 560px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+.program-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 90px;
+}
+.program-stat-wide {
+  flex: 1 1 180px;
+}
+.program-stat-wide .stat-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stat-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.stat-value {
+  font-size: 14px;
+  color: var(--text);
+}
+.tab-panel > svg {
+  min-height: 0;
+}
+/* Hub graph: one colour scheme from the dashboard tokens; clusters are told
+   apart by space alone (no per-cluster colours or outlines, by design). */
+.graph-hub {
+  fill: var(--primary-strong);
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+.graph-hub-label {
+  fill: #fff;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  pointer-events: none;
+}
+.graph-dot {
+  fill: var(--primary);
+  stroke: var(--bg);
+  stroke-width: 1;
+}
+.graph-spoke,
+.graph-link {
+  stroke: var(--primary);
+}
+.graph-satellite-label {
+  fill: var(--text);
+  opacity: 0.8;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  pointer-events: none;
+}
+/* Keyed on a hovered cluster rather than on the svg, which fills the whole
+   tab: :hover on the svg faded every cluster over empty space too. */
+.graph-svg:has(.graph-cluster:hover) .graph-cluster:not(:hover) {
+  opacity: 0.35;
+}
+/* Hovering a satellite: every other cluster (and the hub links) goes soft,
+   and the hovered word appears in .graph-tip above everything. */
+.graph-cluster,
+.graph-link {
+  transition: opacity 0.15s ease, filter 0.15s ease;
+}
+.graph-svg.satellite-hover .graph-cluster:not(.active),
+.graph-svg.satellite-hover .graph-link {
+  filter: blur(1.2px);
+}
+.graph-tip {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 12px));
+  padding: 7px 11px;
+  border: 1px solid var(--primary);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.graph-tip.show {
+  opacity: 1;
+}
+.wheel {
+  position: fixed;
+  bottom: -270px;
+  left: 50%;
+  width: 400px;
+  height: 400px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  transform: translate(-50%, var(--wheel-tuck, 0px)) rotate(var(--wheel-rotation, 0deg));
+}
+.wheel.wheel-tucked {
+  --wheel-tuck: 150px;
+}
+.wheel:hover {
+  border-color: var(--primary);
+}
+.wheel:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 4px;
+}
+.wheel-labels {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.spoke-label {
+  fill: var(--text);
+  font-family: var(--font-sans);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wheel {
+    transition: transform 700ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .spoke-label {
+    transition: opacity 700ms ease;
+  }
+}
+/* Set while a reload jumps straight back to the tab it was on, which should
+   not look like the wheel being spun. */
+.wheel.wheel-instant,
+.wheel.wheel-instant .spoke-label {
+  transition: none;
+}
+.wheel-hint {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wheel-hint {
+    transition: opacity 700ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+.wheel-hint.wheel-tucked {
+  opacity: 0;
+}
+.segmented {
+  display: flex;
+  gap: 16px;
+}
+.segment {
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 2px;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+.segment:hover {
+  color: var(--text);
+}
+.segment.active {
+  color: var(--text);
+  border-bottom-color: var(--primary);
+}
+.segment:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.toggle-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  /* The controls column is right-aligned, which would leave every toggle's
+     checkbox at a different x once there is more than one of them. Stretching
+     each label to the column's width and packing its contents left puts the
+     boxes on a common edge while the column as a whole stays right-aligned. */
+  align-self: stretch;
+  justify-content: flex-start;
+}
+.toggle-label input {
+  accent-color: var(--primary);
+}
+/* "Hide space" means nothing for words, nor the word filters for keys. */
+.chart-controls[data-mode='words'] [data-only-mode='characters'],
+.chart-controls[data-mode='characters'] [data-only-mode='words'] {
+  display: none;
+}
+.chart-controls,
+.graph-controls,
+.struggle-controls {
+  position: fixed;
+  right: 36px;
+  bottom: 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+.zoom-status {
+  position: fixed;
+  left: 36px;
+  bottom: 36px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.zoom-status .zoom-reset {
+  margin-left: 8px;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-size: 12px;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+/* ---- Sessions: a viewer for the .klog files ---- */
+.tab-panel[data-tab='Sessions'] {
+  justify-content: flex-start;
+}
+.sessions-summary {
+  flex: 0 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 14px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.session-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  box-sizing: border-box;
+}
+.session-file {
+  border-bottom: 1px solid var(--border);
+}
+.session-head {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 10px 14px;
+  cursor: pointer;
+  border-radius: var(--radius);
+  list-style: none;
+}
+/* The default disclosure triangle is replaced by one that can be styled and
+   kept vertically centred against a 22px-tall activity strip. */
+.session-head::-webkit-details-marker {
+  display: none;
+}
+.session-head::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  border-left: 5px solid var(--text-muted);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+.session-details[open] > .session-head::before {
+  transform: rotate(90deg);
+}
+.session-head:hover {
+  background: var(--surface);
+}
+.session-head:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.session-file-unreadable .session-head {
+  cursor: default;
+}
+.session-when {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+}
+.session-date {
+  font-size: 13px;
+  color: var(--text);
+}
+.session-range {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.activity-strip {
+  flex: 1 1 360px;
+  min-width: 0;
+  height: 22px;
+}
+.activity-bars {
+  fill: var(--primary);
+}
+.activity-strip-empty {
+  font-size: 11px;
+  font-style: italic;
+  color: var(--text-muted);
+}
+.session-file-unreadable .activity-strip-empty {
+  color: var(--accent-text);
+}
+.session-figures {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 24px;
+}
+.session-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 76px;
+}
+.session-name {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  opacity: 0.75;
+}
+.session-note {
+  margin: 0;
+  padding: 8px 14px 12px 33px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.session-spans {
+  margin: 4px 14px 0 33px;
+  padding: 0 0 0 12px;
+  border-left: 1px solid var(--border);
+  list-style: none;
+  font-size: 12px;
+}
+/* On by default, because most windows are only passed through. */
+.session-spans.hide-empty .session-span[data-keys='0'] {
+  display: none;
+}
+.session-span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+}
+.session-span:hover {
+  background: var(--surface);
+}
+.span-time {
+  flex: 0 0 auto;
+  width: 42px;
+  color: var(--text-muted);
+}
+.session-span .program-icon {
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+}
+/* The image itself comes from a generated per-program rule (IconSheet),
+   so the same data URI is sent once rather than once per row. */
+.span-icon {
+  flex: 0 0 auto;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+.span-process {
+  flex: 0 0 auto;
+  width: 150px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.span-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.span-keys {
+  flex: 0 0 auto;
+  width: 64px;
+  text-align: right;
+  color: var(--accent-text);
+}
+.session-span[data-keys='0'] .span-keys {
+  color: var(--text-muted);
+  opacity: 0.5;
+}
+.session-day {
+  margin-top: 6px;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--primary);
+}
+.session-idle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.session-idle::after {
+  content: '';
+  flex: 1 1 auto;
+  border-top: 1px dashed var(--border);
+}
+.session-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+  margin: 8px 14px 0 33px;
+  padding: 8px 0 12px;
+}
+.session-footer-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+/* ---- Narrow windows and phones ----
+   The desktop layout floats its controls beside the wheel, and a phone has
+   no "beside". Here they join the panel's column and the wheel shrinks. Kept
+   last so it overrides the rules above without raising specificity. */
+@media (max-width: 720px) {
+  .header-row {
+    padding: 16px 16px 12px;
+  }
+  .tab-panel,
+  .tab-panel[data-tab='Graph'] {
+    padding: 10px 16px 112px;
+  }
+  .wheel {
+    bottom: -230px;
+    width: 330px;
+    height: 330px;
+  }
+  /* A touch screen has no pointer to bring near the edge, so a tucked wheel
+     could not be brought back. */
+  .wheel.wheel-tucked {
+    --wheel-tuck: 0px;
+  }
+  .wheel-hint.wheel-tucked {
+    opacity: 1;
+  }
+  .wheel-hint {
+    bottom: 12px;
+    width: max-content;
+  }
+  .range-control {
+    align-self: stretch;
+    justify-content: center;
+  }
+  .range-control .segmented {
+    gap: 14px;
+  }
+  .segment {
+    white-space: nowrap;
+    padding: 8px 2px;
+  }
+  /* Wider than this tall, so ten bars keep room for their labels. */
+  .chart-svg {
+    max-height: 92vw;
+  }
+  /* The drawing is scaled to about half size here, so its text is set
+     larger to come out near 11px. */
+  .axis-label,
+  .word-label {
+    font-size: 21px;
+  }
+  /* Two columns of single lines, so the readout is as tall filled as empty.
+     If it grew, the chart would shrink and slide the tapped bar out from
+     under the finger, which clears the readout again. */
+  .bar-readout {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px 12px;
+    width: 100%;
+  }
+  .readout-cell {
+    min-width: 0;
+    white-space: nowrap;
+  }
+  /* Insights has the most controls and the least room; "Vs. top word" can be
+     read off the bars. */
+  .bar-readout[data-readout='insights'] .readout-cell:last-child {
+    display: none;
+  }
+  .zoom-status {
+    display: none;
+  }
+  .chart-controls,
+  .graph-controls,
+  .struggle-controls {
+    position: static;
+    flex: 0 0 auto;
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px 20px;
+    width: 100%;
+    margin-top: 12px;
+  }
+  .toggle-label {
+    align-self: center;
+    padding: 6px 0;
+  }
+  .program-name {
+    flex: 1 1 0;
+  }
+  .program-row {
+    gap: 8px 12px;
+    padding: 12px 0;
+  }
+  .program-stats {
+    flex-basis: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px 12px;
+  }
+  .program-stat {
+    min-width: 0;
+  }
+  .program-stat-wide {
+    grid-column: 1 / -1;
+  }
+  .sessions-summary {
+    padding: 0 0 8px;
+  }
+  .session-head {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 12px 0;
+  }
+  .session-when {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .session-name {
+    overflow-wrap: anywhere;
+  }
+  .activity-strip {
+    flex: 1 1 100%;
+  }
+  .session-figures {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    justify-content: space-between;
+  }
+  .session-figure {
+    min-width: 0;
+  }
+  .session-spans,
+  .session-footer {
+    margin-left: 0;
+    margin-right: 0;
+  }
+  /* The title gives way first: the icon and name say which program it was. */
+  .span-process {
+    width: 84px;
+  }
+  .span-keys {
+    width: 44px;
+  }
+}
+/* A phone on its side: wide enough for the desktop layout, but the header,
+   wheel and paddings would leave the chart a sliver. */
+@media (min-width: 721px) and (max-height: 500px) {
+  .header-row {
+    padding: 8px 24px;
+  }
+  .tab-panel {
+    padding: 6px 24px 76px;
+  }
+  .wheel {
+    bottom: -230px;
+    width: 300px;
+    height: 300px;
+  }
+  .wheel.wheel-tucked {
+    --wheel-tuck: 0px;
+  }
+  .wheel-hint {
+    bottom: 6px;
+  }
+  .axis-label,
+  .word-label {
+    font-size: 21px;
+  }
+  .bar-readout {
+    margin-top: 4px;
+    min-height: 36px;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    column-gap: 20px;
+    white-space: nowrap;
+  }
+  .readout-cell {
+    min-width: 0;
+  }
+  .zoom-status {
+    display: none;
+  }
+  .chart-controls,
+  .graph-controls,
+  .struggle-controls {
+    right: 24px;
+    bottom: 6px;
+    gap: 0;
+  }
+  .toggle-label {
+    padding: 3px 0;
+  }
+  /* Leaves the controls' column clear, since they no longer fit below it. */
+  .chart-svg,
+  .bar-readout {
+    width: calc(100% - 170px);
+    align-self: flex-start;
+  }
+}

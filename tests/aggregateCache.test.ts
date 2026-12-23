@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writ
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from '../src/binaryFormat';
-import { buildAggregateSummary, mergeContributions, MAP_METRICS } from '../viewer/aggregateViewer';
+import { buildAggregateSummary, mergeContributions } from '../viewer/aggregateViewer';
+import { MAP_METRICS } from '../viewer/fileContribution';
 import { parseDateRange } from '../viewer/dateRange';
 import {
   buildCachedAggregateSummary,
@@ -64,9 +65,6 @@ const bogusContribution: SerializedContribution = {
   totalRepeats: 0,
   keycodeCounts: [],
   wordCounts: [['bogus', 999]],
-  edgeCounts: [],
-  wordCountsNoStopWords: [['bogus', 999]],
-  edgeCountsNoStopWords: [],
   wordInstances: [],
   programKeyPresses: [],
   programLastUsedMs: [],
@@ -116,11 +114,11 @@ test('buildCachedAggregateSummary reuses a cached contribution for an unchanged,
 
     const summary = buildCachedAggregateSummary(dir);
     assert.ok(
-      summary.topWords.some((w) => w.word === 'bogus' && w.count === 999),
+      summary.words.all.top.some((w) => w.word === 'bogus' && w.count === 999),
       'expected the planted bogus cache entry to be used instead of decoding the real file',
     );
     assert.equal(
-      summary.topWords.some((w) => w.word === 'hi'),
+      summary.words.all.top.some((w) => w.word === 'hi'),
       false,
       'the real word from file1 should not appear — its cached entry should have been used instead',
     );
@@ -149,8 +147,8 @@ test('buildCachedAggregateSummary computes correct totals/distinct counts from a
     const summary = buildCachedAggregateSummary(dir);
     // file1's cached contribution: 1 key press, word "bogus" x999.
     // file2 (hot, freshly decoded): "bye" — B, Y, E, Space.
-    assert.equal(summary.totalWords, 999 + 1);
-    assert.equal(summary.distinctWords, 2);
+    assert.equal(summary.words.all.total, 999 + 1);
+    assert.equal(summary.words.all.distinct, 2);
     assert.equal(summary.totalKeyPresses, 1 + 4);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -175,7 +173,7 @@ test('buildCachedAggregateSummary serves the newest file from cache when its siz
     // capture was stopped. A matching (size, mtimeMs) signature is now trusted
     // for it like any other file.
     assert.ok(
-      summary.topWords.some((w) => w.word === 'bogus' && w.count === 999),
+      summary.words.all.top.some((w) => w.word === 'bogus' && w.count === 999),
       'expected the planted cache entry to be used for the newest file',
     );
   } finally {
@@ -199,11 +197,11 @@ test('buildCachedAggregateSummary recomputes the newest file when it has grown s
 
     const summary = buildCachedAggregateSummary(dir);
     assert.ok(
-      summary.topWords.some((w) => w.word === 'bye'),
+      summary.words.all.top.some((w) => w.word === 'bye'),
       'expected the grown file to be freshly decoded',
     );
     assert.equal(
-      summary.topWords.some((w) => w.word === 'bogus'),
+      summary.words.all.top.some((w) => w.word === 'bogus'),
       false,
       'a stale-signature entry must never be served',
     );
@@ -217,7 +215,7 @@ test('buildCachedAggregateSummary detects a genuinely changed non-hot file and r
   try {
     const { file1 } = writeTwoFiles(dir);
     const first = buildCachedAggregateSummary(dir);
-    assert.ok(first.topWords.some((w) => w.word === 'hi'));
+    assert.ok(first.words.all.top.some((w) => w.word === 'hi'));
 
     // Rewrite file1 with different content — a new "app launch" producing a
     // new session file would never do this, but the size/mtime check should
@@ -226,9 +224,9 @@ test('buildCachedAggregateSummary detects a genuinely changed non-hot file and r
     writeSessionFile(dir, '20260101T000000.klog', 1000, [down(B, 0), down(Y, 100), down(E, 100), down(SPACE, 100)]);
 
     const second = buildCachedAggregateSummary(dir);
-    assert.ok(second.topWords.some((w) => w.word === 'bye'));
+    assert.ok(second.words.all.top.some((w) => w.word === 'bye'));
     assert.equal(
-      second.topWords.some((w) => w.word === 'hi'),
+      second.words.all.top.some((w) => w.word === 'hi'),
       false,
     );
   } finally {
@@ -267,11 +265,11 @@ test('buildCachedAggregateSummary recomputes from scratch when the on-disk cache
 
     const summary = buildCachedAggregateSummary(dir);
     assert.ok(
-      summary.topWords.some((w) => w.word === 'hi'),
+      summary.words.all.top.some((w) => w.word === 'hi'),
       'expected the v1 cache entry to be ignored and file1 recomputed from its real contents',
     );
     assert.equal(
-      summary.topWords.some((w) => w.word === 'bogus'),
+      summary.words.all.top.some((w) => w.word === 'bogus'),
       false,
       'a v1 cache entry must never be trusted, even with a matching size/mtime signature',
     );
@@ -373,9 +371,6 @@ test('the cached contribution shape has not changed, so CACHE_VERSION need not m
   assert.deepEqual(Object.keys(MAP_METRICS), [
     'keycodeCounts',
     'wordCounts',
-    'edgeCounts',
-    'wordCountsNoStopWords',
-    'edgeCountsNoStopWords',
     'programKeyPresses',
     'programLastUsedMs',
   ]);

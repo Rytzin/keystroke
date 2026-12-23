@@ -1,27 +1,30 @@
 import { STOP_WORDS } from './stopWords';
 
 // A "word" of a single letter is almost never one: it's a movement key (WASD),
-// a stray letter typed before a space, or an accelerator that missed its
-// modifier. They dominate raw counts — in a real capture, `d`, `a` and `w`
-// came out as the three most-typed "words" of all — so the dashboard offers a
-// toggle to drop them.
-//
-// The rule exists in two shapes because it's needed in two places, and both
-// are derived from the predicate so they can never disagree:
-//   - the predicate, for filtering an ordered instance sequence (adjacency);
-//   - the sets, for topNEntries' `exclude: ReadonlySet<K>` parameter.
-// The set form is exhaustive rather than approximate: extractWordInstances
-// only ever appends lowercased letter keys, so a single-letter word is always
-// one of these 26.
-export function isSingleLetterWord(word: string): boolean {
+// a stray letter typed before a space, or a shortcut that missed its modifier.
+// They dominate raw counts, so the dashboard can hide them.
+function isSingleLetter(word: string): boolean {
   return word.length === 1;
 }
 
-export const SINGLE_LETTER_WORDS: ReadonlySet<string> = new Set('abcdefghijklmnopqrstuvwxyz');
+// The dashboard's two word filters are independent, so there is one view of the
+// data per combination. The ids are also the suffixes of the element ids the
+// page's checkboxes pick between (see viewSceneId in web/scenes.ts).
+export const WORD_VIEWS = ['all', 'no-stopwords', 'no-singles', 'no-stopwords-no-singles'] as const;
 
-// STOP_WORDS already covers four single letters (i, a, s, t); this is the
-// union, for the view where both toggles are on.
-export const STOP_OR_SINGLE_LETTER_WORDS: ReadonlySet<string> = new Set([
-  ...STOP_WORDS,
-  ...SINGLE_LETTER_WORDS,
-]);
+export type WordView = (typeof WORD_VIEWS)[number];
+
+const IS_IN_VIEW: Record<WordView, (word: string) => boolean> = {
+  all: () => true,
+  'no-stopwords': (word) => !STOP_WORDS.has(word),
+  'no-singles': (word) => !isSingleLetter(word),
+  'no-stopwords-no-singles': (word) => !STOP_WORDS.has(word) && !isSingleLetter(word),
+};
+
+export function isInWordView(word: string, view: WordView): boolean {
+  return IS_IN_VIEW[view](word);
+}
+
+export function mapWordViews<T>(build: (view: WordView) => T): Record<WordView, T> {
+  return Object.fromEntries(WORD_VIEWS.map((view) => [view, build(view)])) as Record<WordView, T>;
+}

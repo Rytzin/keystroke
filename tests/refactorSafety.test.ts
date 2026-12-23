@@ -25,18 +25,12 @@ import { ProgramPathStore } from '../src/programPaths';
 import { SessionWriter } from '../src/sessionWriter';
 import { readSessionFile, type DecodedEvent } from '../viewer/sessionReader';
 import { extractWordInstances } from '../viewer/wordStats';
-import { computeStruggleWords } from '../viewer/struggleWords';
 import { buildHubGraph } from '../viewer/wordGraph';
-import {
-  buildAggregateSummary,
-  computeFileContribution,
-  mergeContributions,
-  type FileContribution,
-} from '../viewer/aggregateViewer';
+import { buildAggregateSummary, mergeContributions } from '../viewer/aggregateViewer';
+import { computeFileContribution, type FileContribution } from '../viewer/fileContribution';
 import { buildCachedAggregateSummary, defaultCachePath, loadCacheFile } from '../viewer/aggregateCache';
 import { resolveProgramIcons, iconCacheDir } from '../viewer/programIcon';
 import { computeHubLayout } from '../web/graphLayout';
-import { chartZoomScript } from '../web/pageScript';
 import { buildDashboardHtml, resetDashboardMemo } from '../web/server';
 import { parseDateRange } from '../viewer/dateRange';
 
@@ -326,9 +320,6 @@ test('mergeContributions handles more word instances than V8 allows in a spread'
     totalRepeats: 0,
     keycodeCounts: new Map([[H, INSTANCES]]),
     wordCounts: new Map([['hi', INSTANCES]]),
-    edgeCounts: new Map(),
-    wordCountsNoStopWords: new Map([['hi', INSTANCES]]),
-    edgeCountsNoStopWords: new Map(),
     wordInstances: Array.from({ length: INSTANCES }, () => ({
       word: 'hi',
       deltas: [100],
@@ -343,7 +334,7 @@ test('mergeContributions handles more word instances than V8 allows in a spread'
 
   assert.equal(summary.byProgram.length, 1);
   assert.equal(summary.byProgram[0].words, INSTANCES);
-  assert.equal(summary.totalWords, INSTANCES);
+  assert.equal(summary.words.all.total, INSTANCES);
 });
 
 // ---------------------------------------------------------------------------
@@ -362,7 +353,7 @@ test('a corrupt session file is skipped, and the readable ones still aggregate',
 
   assert.equal(withCorrupt.sessionCount, 2, 'sessionCount counts readable sessions');
   assert.equal(withCorrupt.totalKeyPresses, good.totalKeyPresses);
-  assert.deepEqual(withCorrupt.topWords, good.topWords);
+  assert.deepEqual(withCorrupt.words.all.top, good.words.all.top);
 });
 
 test('a zero-length session file is skipped rather than taking the dashboard down', () => {
@@ -573,7 +564,7 @@ test('INVARIANT: a changed non-hot file is recomputed, detected by size and mtim
   ]);
 
   assert.equal(after.totalKeyPresses, direct.totalKeyPresses);
-  assert.deepEqual(after.topWords, direct.topWords);
+  assert.deepEqual(after.words.all.top, direct.words.all.top);
 });
 
 // INVARIANT. The strongest guard on both P12 and M14: whatever the cache does
@@ -712,9 +703,6 @@ test('INVARIANT: per-program word attribution survives regardless of window titl
     totalRepeats: 0,
     keycodeCounts: new Map([[H, 4]]),
     wordCounts: new Map([['hi', 2], ['dog', 2]]),
-    edgeCounts: new Map(),
-    wordCountsNoStopWords: new Map([['hi', 2], ['dog', 2]]),
-    edgeCountsNoStopWords: new Map(),
     // Same program, two different titles — the fold must ignore the title.
     wordInstances: [
       { word: 'hi', deltas: [100], backspaceCount: 0, process: 'chrome.exe' },
@@ -773,9 +761,6 @@ test('CHARACTERIZATION (issue M18): topLimit widens the word charts but never re
     totalRepeats: 0,
     keycodeCounts: new Map(Array.from({ length: 14 }, (_, i) => [i + 2, 2] as [number, number])),
     wordCounts,
-    edgeCounts: new Map(),
-    wordCountsNoStopWords: wordCounts,
-    edgeCountsNoStopWords: new Map(),
     wordInstances,
     programKeyPresses: new Map([['chrome.exe', 28]]),
     programLastUsedMs: new Map([['chrome.exe', 5_000]]),
@@ -783,124 +768,9 @@ test('CHARACTERIZATION (issue M18): topLimit widens the word charts but never re
 
   const summary = mergeContributions([contribution], { topLimit: 14 });
 
-  assert.equal(summary.topWords.length, 14, 'topWords honours topLimit');
-  assert.equal(summary.topKeycodes.length, 14, 'topKeycodes honours topLimit');
-  assert.equal(summary.struggleWords.length, 10, 'struggleWords is stuck at its own default');
-
-  // computeStruggleWords does accept a limit — it is simply never passed one.
-  assert.equal(computeStruggleWords(wordInstances, 14).length, 14);
-});
-
-// ---------------------------------------------------------------------------
-// M15 — chart geometry duplicated between server and client
-// ---------------------------------------------------------------------------
-
-// INVARIANT. The client re-lays out every bar on the first scroll or pan, so
-// its geometry must equal the geometry the server drew with. M15 removed the
-// duplicated literals; this asserts the values the client actually receives
-// still agree with the ones the server rendered into the SVG — the property the
-// old literal-comparison test was really protecting.
-test('INVARIANT: the client chart script receives the geometry the server rendered with', () => {
-  const dir = tempDir();
-  writeRealisticSessions(dir);
-  const html = buildDashboardHtml(dir);
-
-  const clientVar = (name: string): number => {
-    const match = html.match(new RegExp(`var ${name} = ([0-9.]+);`));
-    assert.ok(match, `client chart script should declare ${name}`);
-    return Number(match[1]);
-  };
-
-  // renderGridlines draws each gridline from MARGIN_LEFT to MARGIN_LEFT +
-  // CHART_WIDTH, so the server's own output pins both values.
-  const gridline = html.match(/<line class="gridline" x1="([0-9.]+)" y1="[0-9.]+" x2="([0-9.]+)"/);
-  assert.ok(gridline, 'expected at least one server-rendered gridline');
-
-  assert.equal(clientVar('MARGIN_LEFT'), Number(gridline[1]), 'left margin disagrees');
-  assert.equal(
-    clientVar('MARGIN_LEFT') + clientVar('CHART_WIDTH'),
-    Number(gridline[2]),
-    'plot right edge disagrees',
-  );
-
-  // The bar-label offset is used server-side at MARGIN_TOP + CHART_HEIGHT +
-  // LABEL_Y_OFFSET, which the rotated label's y attribute records verbatim.
-  const label = html.match(/<text class="word-label" x="[0-9.]+" y="([0-9.]+)"/);
-  assert.ok(label, 'expected at least one server-rendered bar label');
-  assert.equal(
-    clientVar('MARGIN_TOP') + clientVar('CHART_HEIGHT') + clientVar('LABEL_Y_OFFSET'),
-    Number(label[1]),
-    'label baseline disagrees',
-  );
-});
-
-// INVARIANT. chartZoomScript must emit exactly what it is handed — the
-// mechanism M15 relies on.
-test('INVARIANT: chartZoomScript emits the geometry it is given', () => {
-  const script = chartZoomScript({
-    MARGIN_LEFT: 11,
-    MARGIN_TOP: 22,
-    MARGIN_RIGHT: 33,
-    SVG_HEIGHT: 600,
-    CHART_WIDTH: 333,
-    CHART_HEIGHT: 444,
-    BAR_GAP_RATIO: 0.55,
-    LABEL_Y_OFFSET: 6,
-    LABEL_MIN_SLOT_WIDTH: 77,
-    TICK_COUNT: 8,
-  });
-
-  for (const [name, value] of Object.entries({
-    MARGIN_LEFT: 11,
-    MARGIN_TOP: 22,
-    MARGIN_RIGHT: 33,
-    SVG_HEIGHT: 600,
-    CHART_WIDTH: 333,
-    CHART_HEIGHT: 444,
-    BAR_GAP_RATIO: 0.55,
-    LABEL_Y_OFFSET: 6,
-    LABEL_MIN_SLOT_WIDTH: 77,
-    TICK_COUNT: 8,
-  })) {
-    assert.ok(script.includes(`var ${name} = ${value};`), `${name} was not emitted`);
-  }
-});
-
-// INVARIANT. No stray copy of the geometry may creep back into the client
-// script as a literal.
-test('INVARIANT: the client chart script declares no hardcoded geometry literals', () => {
-  const scriptSrc = readFileSync(new URL('../web/pageScript.ts', import.meta.url), 'utf8');
-
-  for (const name of [
-    'MARGIN_LEFT',
-    'MARGIN_TOP',
-    'CHART_WIDTH',
-    'CHART_HEIGHT',
-    'BAR_GAP_RATIO',
-    'LABEL_Y_OFFSET',
-    'LABEL_MIN_SLOT_WIDTH',
-    'TICK_COUNT',
-  ]) {
-    assert.equal(
-      new RegExp(`var ${name} = [0-9.]+;`).test(scriptSrc),
-      false,
-      `${name} is hardcoded again in pageScript.ts — it must come from ChartGeometry`,
-    );
-  }
-});
-
-// INVARIANT. The two computeYAxisTicks implementations must agree. The server
-// one is tested directly in chart.test.ts; this pins that the client twin is
-// still present and textually parallel, so M15 can collapse them safely.
-test('INVARIANT: the client keeps a computeYAxisTicks/tickToY twin of the server math', () => {
-  const scriptSrc = readFileSync(new URL('../web/pageScript.ts', import.meta.url), 'utf8');
-
-  assert.ok(scriptSrc.includes('function computeYAxisTicks(maxCount)'), 'client tick twin missing');
-  assert.ok(scriptSrc.includes('function tickToY(tick, topTick)'), 'client tickToY twin missing');
-  // The nice-number ladder is the part most likely to drift silently.
-  for (const branch of ['normalized <= 1', 'normalized <= 2', 'normalized <= 5']) {
-    assert.ok(scriptSrc.includes(branch), `client tick math lost the "${branch}" branch`);
-  }
+  assert.equal(summary.words.all.top.length, 14, 'topWords honours topLimit');
+  assert.equal(summary.keys.all.top.length, 14, 'topKeycodes honours topLimit');
+  assert.equal(summary.struggleWords.all.length, 10, 'struggleWords is stuck at its own default');
 });
 
 // ---------------------------------------------------------------------------
@@ -929,61 +799,6 @@ test('INVARIANT: every wheel spoke has a matching tab panel, in the same order',
   );
   assert.equal(visible.length, 1, 'exactly one tab panel should be visible on load');
   assert.equal(visible[0][1], spokes[0], 'the visible panel should be the first spoke');
-});
-
-// ---------------------------------------------------------------------------
-// P13 — chart scene multiplication
-// ---------------------------------------------------------------------------
-
-// INVARIANT. P13 collapses 12 scenes into fewer. Whatever the scene count
-// becomes, the visible data must not change: the Top-N control must still be
-// able to show the same first-N entries of each dataset.
-test('INVARIANT: each Top-N view shows the correct prefix of its dataset', () => {
-  const dir = tempDir();
-  writeRealisticSessions(dir);
-  const html = buildDashboardHtml(dir);
-
-  const summaryWords = buildCachedAggregateSummary(dir, { topLimit: 50 }).topWords;
-  assert.ok(summaryWords.length > 0, 'fixture should produce words');
-
-  // The default (words-10) scene must carry exactly the top-10 prefix, in order.
-  const sceneHtml = html.match(/data-scene="words-10"[\s\S]*?(?=data-scene=|<\/svg>)/)?.[0] ?? '';
-  assert.notEqual(sceneHtml, '', 'the words-10 scene should exist');
-
-  const rendered = [...sceneHtml.matchAll(/data-word="([^"]*)"/g)].map((m) => m[1]);
-  const expected = summaryWords.slice(0, 10).map((w) => w.word);
-  assert.deepEqual(rendered, expected);
-});
-
-// INVARIANT. The redundancy P13 exploits: the 10-scene is a strict prefix of
-// the 25-scene, which is a strict prefix of the 50-scene. If that ever stopped
-// being true, collapsing the scenes would change what users see.
-test('INVARIANT: each Top-N scene is a strict prefix of the next larger one', () => {
-  const dir = tempDir();
-  writeRealisticSessions(dir);
-  const html = buildDashboardHtml(dir);
-
-  const wordsIn = (sceneId: string): string[] => {
-    const sceneHtml = html.match(new RegExp(`data-scene="${sceneId}"[\\s\\S]*?(?=data-scene=|</svg>)`))?.[0] ?? '';
-    return [...sceneHtml.matchAll(/data-word="([^"]*)"/g)].map((m) => m[1]);
-  };
-
-  const datasets = [
-    'words',
-    'words-no-stopwords',
-    'words-no-singles',
-    'words-no-stopwords-no-singles',
-    'characters',
-    'characters-no-space',
-  ];
-  for (const dataset of datasets) {
-    const ten = wordsIn(`${dataset}-10`);
-    const twentyFive = wordsIn(`${dataset}-25`);
-    const fifty = wordsIn(`${dataset}-50`);
-
-    assert.deepEqual(twentyFive.slice(0, ten.length), ten, `${dataset}-10 is not a prefix of ${dataset}-25`);
-    assert.deepEqual(fifty.slice(0, twentyFive.length), twentyFive, `${dataset}-25 is not a prefix of ${dataset}-50`);
-  }
 });
 
 // ---------------------------------------------------------------------------

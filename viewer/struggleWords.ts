@@ -25,16 +25,8 @@ function median(values: number[]): number {
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
 }
 
-// Every eligible word, scored and sorted worst-first — no cut. Split out from
-// computeStruggleWords so the dashboard can derive several filtered views (e.g.
-// with single-letter words hidden) from a single pass: the expensive part is
-// the grouping and the per-word median below, and doing it once means every
-// view is a filter() over this array rather than a second full traversal.
-//
-// It also fixes the scale. Scores are normalised against the worst word in
-// *this* list, so ranking over all words and filtering afterwards keeps a word
-// reading the same number in every view — whereas re-ranking each filtered
-// subset would silently rescale everything the moment a toggle changed.
+// Every eligible word, hardest first. Scores are relative to the hardest word
+// in the list, so filter the result rather than the input.
 export function rankStruggleWords(instances: WordInstance[]): StruggleWord[] {
   const byWord = new Map<string, WordInstance[]>();
   for (const instance of instances) {
@@ -60,8 +52,8 @@ export function rankStruggleWords(instances: WordInstance[]): StruggleWord[] {
       avgBackspaces: list.reduce((sum, instance) => sum + instance.backspaceCount, 0) / list.length,
     }));
 
-  const maxDelta = Math.max(0, ...candidates.map((c) => c.medianDeltaMs));
-  const maxBackspaces = Math.max(0, ...candidates.map((c) => c.avgBackspaces));
+  const maxDelta = candidates.reduce((max, c) => Math.max(max, c.medianDeltaMs), 0);
+  const maxBackspaces = candidates.reduce((max, c) => Math.max(max, c.avgBackspaces), 0);
 
   return candidates
     .map((candidate) => {
@@ -70,11 +62,4 @@ export function rankStruggleWords(instances: WordInstance[]): StruggleWord[] {
       return { ...candidate, score: Math.round(((normDelta + normBackspaces) / 2) * 100) };
     })
     .sort((a, b) => b.score - a.score);
-}
-
-export function computeStruggleWords(
-  instances: WordInstance[],
-  limit = DEFAULT_STRUGGLE_LIMIT,
-): StruggleWord[] {
-  return rankStruggleWords(instances).slice(0, limit);
 }

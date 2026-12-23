@@ -2,261 +2,114 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { loadCachedContributions } from '../viewer/aggregateCache';
-import { listSessionFiles, mergeContributions, type AggregateSummary, type FileContribution } from '../viewer/aggregateViewer';
 import { programPathsFile } from '../src/programPaths';
-import { keycodeName } from '../viewer/keycodeNames';
-import { loadFontFaceCss } from './fonts';
-import { renderDashboardPage, renderInsightsScenes, renderRangeEmptyNotice, type RangeInfo } from './page';
+import { loadCachedContributions } from '../viewer/aggregateCache';
+import { mergeContributions, type AggregateSummary } from '../viewer/aggregateViewer';
 import { withBundledIcons } from '../viewer/bundledIcons';
-import { resolveProgramIcons } from '../viewer/programIcon';
-import { readSessionTimelines, type SessionFile } from '../viewer/sessionTimeline';
-import { programFoldKey } from '../viewer/programName';
 import { ALL_TIME, isAllTime, parseDateRange, type DateRange } from '../viewer/dateRange';
-import type { WordCount } from '../viewer/wordStats';
+import type { FileContribution } from '../viewer/fileContribution';
+import { resolveProgramIcons } from '../viewer/programIcon';
+import { programFoldKey } from '../viewer/programName';
+import { listSessionFiles } from '../viewer/sessionFiles';
+import { readSessionTimelines, type SessionFile } from '../viewer/sessionTimeline';
+import { loadPageAssets } from './assets';
+import { LruCache } from './lruCache';
+import { renderDashboardPage } from './page';
+import { insightsData, renderInsightsUpdate, type InsightsData, type RangeInfo } from './tabs/insights';
 
 const DEFAULT_PORT = 5347;
+const TOP_LIMIT = 50;
 
-function asWordCounts(keycodes: Array<{ keycode: number; count: number }>): WordCount[] {
-  return keycodes.map(({ keycode, count }) => ({ word: keycodeName(keycode), count }));
+// Identifies everything the page is built from: each session file and the
+// program paths, by size and modification time.
+function inputsKey(sessionsDir: string): string {
+  const parts = [...listSessionFiles(sessionsDir), programPathsFile(sessionsDir)].map((path) => {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    return `${path}:${stat?.size}:${stat?.mtimeMs}`;
+  });
+  return [sessionsDir, ...parts].join('|');
 }
 
-// Identifies the exact inputs the rendered page depends on: every session file
-// and the program-path sidecar, by size and mtime. Any capture activity changes
-// one of them; nothing else can change the page.
-function renderInputsKey(sessionsDir: string): string {
-  const parts: string[] = [];
-  for (const filePath of listSessionFiles(sessionsDir)) {
-    try {
-      const stat = statSync(filePath);
-      parts.push(`${filePath}:${stat.size}:${stat.mtimeMs}`);
-    } catch {
-      // Vanished between listing and stat — the builder skips it too, and its
-      // absence is itself part of the key.
-      parts.push(`${filePath}:missing`);
-    }
-  }
-  try {
-    const stat = statSync(programPathsFile(sessionsDir));
-    parts.push(`paths:${stat.size}:${stat.mtimeMs}`);
-  } catch {
-    parts.push('paths:missing');
-  }
-  return parts.join('|');
-}
-
-// Rendering is expensive and entirely synchronous: four hub-graph layouts
-// (each cluster relaxes O(satellites² × 220 iterations), tens of ms apiece on
-// six months of data — see renderGraphSvg's own memo in page.ts for why these
-// don't get paid twice), a
-// full cache reparse, the whole merge, and a ~500ms decode of every .klog for
-// the Sessions tab. Only the Insights numbers below actually depend on the
-// selected range — see loadDashboardBase — so the HTML memo mainly exists to
-// serve byte-identical repeat requests (reloads, a second tab, a hard
-// refresh) without re-running renderDashboardPage's own string assembly.
-// Keyed on the range too, so a small bounded LRU (rather than a single slot)
-// keeps a few recently-viewed ranges warm. A Map's insertion order is the
-// recency order: a hit is deleted and re-set to move it to the end, and the
-// oldest entry is evicted once the map outgrows the limit.
-const MEMO_LIMIT = 8;
-let memo = new Map<string, string>();
-
-// The range-independent half of a dashboard build: everything Struggle,
-// Programs, Graph and the Sessions tab need, plus the full-corpus summary
-// Insights falls back to for an all-time range. None of this depends on the
-// selected range, so it is kept in a single slot (not an LRU — the key only
-// changes when capture data itself changes) and reused across every range
-// switch instead of being rebuilt ~880ms at a time.
+// The slow part of a page: everything that stays the same whichever date range
+// is picked, since the range only applies to the Insights tab.
 interface DashboardBase {
   contributions: FileContribution[];
   summary: AggregateSummary;
   sessions: SessionFile[];
-  corpusFromMs: number | null;
-  corpusToMs: number | null;
+  corpus: Pick<RangeInfo, 'corpusFromMs' | 'corpusToMs'>;
   programIcons: Map<string, string>;
 }
 
-let baseMemo: { key: string; base: DashboardBase } | null = null;
+// Only the latest, since an older one is never asked for again.
+const baseCache = new LruCache<DashboardBase>(1);
+const pageCache = new LruCache<string>(8);
+const insightsCache = new LruCache<string>(8);
 
-// The Insights-only JSON payload (`GET /insights`) is cheap enough — a ranged
-// merge plus rendering a handful of <g> scenes — that a bounded LRU keyed the
-// same way as the HTML memo is enough; no single-slot base is needed here.
-const INSIGHTS_MEMO_LIMIT = 8;
-let insightsMemo = new Map<string, string>();
-
-// Test seam: drops every memo so a test can force a rebuild.
+// For tests, which need to force a rebuild.
 export function resetDashboardMemo(): void {
-  memo = new Map();
-  baseMemo = null;
-  insightsMemo = new Map();
+  baseCache.clear();
+  pageCache.clear();
+  insightsCache.clear();
 }
 
-function rangeKey(range: DateRange): string {
-  return `${range.fromMs ?? ''}\u0000${range.toMs ?? ''}`;
-}
-
-function loadDashboardBase(sessionsDir: string, inputsKey: string): DashboardBase {
-  const key = `${sessionsDir}\u0000${inputsKey}`;
-  if (baseMemo && baseMemo.key === key) {
-    return baseMemo.base;
-  }
+function loadDashboardBase(sessionsDir: string): DashboardBase {
   const contributions = loadCachedContributions(sessionsDir);
-  // Struggle, Programs and Graph are deliberately never scoped by the range —
-  // the range control lives on the Insights panel and only claims to filter
-  // that panel, so these three always see the full corpus.
-  const summary = mergeContributions(contributions, { topLimit: 50 });
-  // Read straight from the .klog files rather than through the aggregate
-  // cache: the Sessions tab shows the raw record stream, including the window
-  // switches that captured no keystrokes and the titles the cache
-  // deliberately drops. Deliberately unfiltered by range — the Sessions tab
-  // stays a complete inventory of what has been captured, independent of
-  // whatever range the rest of the page is scoped to.
+  const summary = mergeContributions(contributions, { topLimit: TOP_LIMIT });
   const sessions = readSessionTimelines(sessionsDir);
-  // The full corpus's span, not the filtered range — this bounds what the
-  // date inputs let you pick, so it must reflect every session ever
-  // captured. Unreadable files carry no timestamp and are skipped. A loop
-  // rather than Math.min(...spread) — same reasoning as mergeContributions's
-  // own earliestStartMs/latestStartMs tracking: unbounded list, no argument
-  // limit to worry about.
-  let corpusFromMs: number | null = null;
-  let corpusToMs: number | null = null;
-  for (const file of sessions) {
-    if (file.kind !== 'ok') continue;
-    if (corpusFromMs === null || file.startEpochMs < corpusFromMs) corpusFromMs = file.startEpochMs;
-    if (corpusToMs === null || file.startEpochMs > corpusToMs) corpusToMs = file.startEpochMs;
-  }
-  // Only programs actually on the page, so an app the user no longer types in
-  // never costs an extraction. The Sessions tab widens this beyond
-  // byProgram: a program can appear in a capture file's window log having
-  // never been typed in, and it still needs its icon.
+  // A program can appear in a session's window log without ever being typed in.
   const shownPrograms = [
-    ...summary.byProgram.map((p) => programFoldKey(p.process)),
+    ...summary.byProgram.map((program) => programFoldKey(program.process)),
     ...sessions.flatMap((file) => (file.kind === 'ok' ? file.foldKeys : [])),
   ];
-  const programIcons = withBundledIcons(resolveProgramIcons(sessionsDir, shownPrograms), shownPrograms);
-  const base: DashboardBase = { contributions, summary, sessions, corpusFromMs, corpusToMs, programIcons };
-  baseMemo = { key, base };
-  return base;
-}
-
-// Insights only. hubCount: 0 skips building the four hub graphs, since the
-// Graph tab reads base.summary's wordGraph fields, never this one.
-// An all-time range needs no second merge at all.
-function mergeInsights(base: DashboardBase, range: DateRange): AggregateSummary {
-  return isAllTime(range)
-    ? base.summary
-    : mergeContributions(base.contributions, { topLimit: 50, wordGraph: { hubCount: 0 }, range });
-}
-
-function insightsTotals(insights: AggregateSummary) {
   return {
-    words: { total: insights.totalWords, distinct: insights.distinctWords },
-    wordsNoStopWords: { total: insights.totalWordsNoStopWords, distinct: insights.distinctWordsNoStopWords },
-    wordsNoSingleLetters: {
-      total: insights.totalWordsNoSingleLetters,
-      distinct: insights.distinctWordsNoSingleLetters,
-    },
-    wordsNoStopWordsNoSingleLetters: {
-      total: insights.totalWordsNoStopWordsNoSingleLetters,
-      distinct: insights.distinctWordsNoStopWordsNoSingleLetters,
-    },
-    characters: { total: insights.totalKeyPresses, distinct: insights.distinctKeys },
-    charactersNoSpace: { total: insights.totalKeyPressesNoSpace, distinct: insights.distinctKeysNoSpace },
+    contributions,
+    summary,
+    sessions,
+    corpus: { corpusFromMs: summary.earliestStartMs, corpusToMs: summary.latestStartMs },
+    programIcons: withBundledIcons(resolveProgramIcons(sessionsDir, shownPrograms), shownPrograms),
   };
+}
+
+function selectInsights(base: DashboardBase, range: DateRange): { insights: InsightsData; range: RangeInfo } {
+  const summary = isAllTime(range)
+    ? base.summary
+    : mergeContributions(base.contributions, { topLimit: TOP_LIMIT, wordGraph: false, range });
+  return {
+    insights: insightsData(summary),
+    range: { ...range, ...base.corpus, sessionsInRange: summary.sessionCount },
+  };
+}
+
+// Builds a response from the current recordings, or returns the one built last
+// time if neither they nor the range have changed.
+function renderCached(
+  cache: LruCache<string>,
+  sessionsDir: string,
+  range: DateRange,
+  render: (base: DashboardBase) => string,
+): string {
+  const key = inputsKey(sessionsDir);
+  return cache.getOrCreate(`${key}|${range.fromMs}|${range.toMs}`, () =>
+    render(baseCache.getOrCreate(key, () => loadDashboardBase(sessionsDir))),
+  );
 }
 
 export function buildDashboardHtml(sessionsDir: string, range: DateRange = ALL_TIME): string {
-  const inputsKey = renderInputsKey(sessionsDir);
-  const key = `${sessionsDir}\u0000${inputsKey}\u0000${rangeKey(range)}`;
-  const cached = memo.get(key);
-  if (cached !== undefined) {
-    memo.delete(key);
-    memo.set(key, cached);
-    return cached;
-  }
-  const html = renderDashboard(sessionsDir, range, inputsKey);
-  memo.set(key, html);
-  if (memo.size > MEMO_LIMIT) {
-    const oldest = memo.keys().next().value;
-    if (oldest !== undefined) {
-      memo.delete(oldest);
-    }
-  }
-  return html;
-}
-
-function renderDashboard(sessionsDir: string, range: DateRange, inputsKey: string): string {
-  const base = loadDashboardBase(sessionsDir, inputsKey);
-  const insights = mergeInsights(base, range);
-  return renderDashboardPage({
-    sessions: base.sessions,
-    range: {
-      fromMs: range.fromMs,
-      toMs: range.toMs,
-      corpusFromMs: base.corpusFromMs,
-      corpusToMs: base.corpusToMs,
-      sessionsInRange: insights.sessionCount,
-    },
-    topWords: insights.topWords,
-    topWordsNoStopWords: insights.topWordsNoStopWords,
-    topWordsNoSingleLetters: insights.topWordsNoSingleLetters,
-    topWordsNoStopWordsNoSingleLetters: insights.topWordsNoStopWordsNoSingleLetters,
-    topCharacters: asWordCounts(insights.topKeycodes),
-    topCharactersNoSpace: asWordCounts(insights.topKeycodesNoSpace),
-    struggleWords: base.summary.struggleWords,
-    struggleWordsNoSingleLetters: base.summary.struggleWordsNoSingleLetters,
-    wordGraph: base.summary.wordGraph,
-    wordGraphNoStopWords: base.summary.wordGraphNoStopWords,
-    wordGraphNoSingleLetters: base.summary.wordGraphNoSingleLetters,
-    wordGraphNoStopWordsNoSingleLetters: base.summary.wordGraphNoStopWordsNoSingleLetters,
-    byProgram: base.summary.byProgram,
-    programIcons: base.programIcons,
-    fontFaceCss: loadFontFaceCss(),
-    totals: insightsTotals(insights),
+  return renderCached(pageCache, sessionsDir, range, (base) => {
+    const { struggleWords, wordGraphs, byProgram } = base.summary;
+    const { sessions, programIcons } = base;
+    return renderDashboardPage(
+      { ...selectInsights(base, range), struggleWords, wordGraphs, byProgram, sessions, programIcons },
+      loadPageAssets(),
+    );
   });
 }
 
-// The Insights panel's own markup plus the range-empty notice and session
-// count, as JSON — everything a range switch needs, and nothing else.
-// Memoized the same way as buildDashboardHtml, keyed on the range too, so
-// picking between a few recent ranges costs nothing after the first time.
 function buildInsightsJson(sessionsDir: string, range: DateRange): string {
-  const inputsKey = renderInputsKey(sessionsDir);
-  const key = `${sessionsDir}\u0000${inputsKey}\u0000${rangeKey(range)}`;
-  const cached = insightsMemo.get(key);
-  if (cached !== undefined) {
-    insightsMemo.delete(key);
-    insightsMemo.set(key, cached);
-    return cached;
-  }
-  const base = loadDashboardBase(sessionsDir, inputsKey);
-  const insights = mergeInsights(base, range);
-  const rangeInfo: RangeInfo = {
-    fromMs: range.fromMs,
-    toMs: range.toMs,
-    corpusFromMs: base.corpusFromMs,
-    corpusToMs: base.corpusToMs,
-    sessionsInRange: insights.sessionCount,
-  };
-  const scenes = renderInsightsScenes({
-    topWords: insights.topWords,
-    topWordsNoStopWords: insights.topWordsNoStopWords,
-    topWordsNoSingleLetters: insights.topWordsNoSingleLetters,
-    topWordsNoStopWordsNoSingleLetters: insights.topWordsNoStopWordsNoSingleLetters,
-    topCharacters: asWordCounts(insights.topKeycodes),
-    topCharactersNoSpace: asWordCounts(insights.topKeycodesNoSpace),
-    totals: insightsTotals(insights),
+  return renderCached(insightsCache, sessionsDir, range, (base) => {
+    const { insights, range: rangeInfo } = selectInsights(base, range);
+    return JSON.stringify(renderInsightsUpdate(insights, rangeInfo));
   });
-  const emptyNotice = renderRangeEmptyNotice(rangeInfo);
-  const json = JSON.stringify({ scenes, emptyNotice, sessionsInRange: insights.sessionCount });
-  insightsMemo.set(key, json);
-  if (insightsMemo.size > INSIGHTS_MEMO_LIMIT) {
-    const oldest = insightsMemo.keys().next().value;
-    if (oldest !== undefined) {
-      insightsMemo.delete(oldest);
-    }
-  }
-  return json;
 }
 
 // Only a page on this machine may read the dashboard. Binding to localhost

@@ -1,35 +1,16 @@
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import {
-  computeFileContribution,
-  mergeContributions,
-  listSessionFiles,
-  type AggregateSummary,
-  MAP_METRICS,
-  type BuildAggregateSummaryOptions,
-  type FileContribution,
-  type MapFieldName,
-} from './aggregateViewer';
+import { mergeContributions, type AggregateSummary, type BuildAggregateSummaryOptions } from './aggregateViewer';
+import { computeFileContribution, MAP_FIELD_NAMES, type FileContribution } from './fileContribution';
+import { listSessionFiles } from './sessionFiles';
 
-// The serialized twin of FileContribution: every Map becomes a [key, value][]
-// pair list so it round-trips through JSON.stringify/parse, and every other
-// field is carried through unchanged.
-//
-// Derived from FileContribution rather than declared alongside it, so adding a
-// field to the contribution automatically adds it here — the two can no longer
-// drift, which they previously could in either direction (a field added to only
-// one of the two hand-written mirrors below type-checked fine and produced
-// `undefined` at runtime).
+// FileContribution as JSON can hold it: every Map becomes a list of pairs.
+// Derived from it, so the two can't drift apart.
 export type SerializedContribution = {
   [K in keyof FileContribution]: FileContribution[K] extends Map<infer MK, infer MV>
     ? Array<[MK, MV]>
     : FileContribution[K];
 };
-
-// Serialization is driven by aggregateViewer's MAP_METRICS registry — the same
-// table mergeContributions folds with — so a new metric is picked up here with
-// no edit at all, and the two can never disagree about which fields are Maps.
-const MAP_FIELDS = Object.keys(MAP_METRICS) as MapFieldName[];
 
 export interface CachedFileEntry {
   size: number;
@@ -37,15 +18,10 @@ export interface CachedFileEntry {
   contribution: SerializedContribution;
 }
 
-// Bumped whenever the shape of a *cached* FileContribution changes. Fields
-// derived inside mergeContributions never need a bump — see the note on
-// buildCachedAggregateSummary below.
-//
-// 4: WordInstance carries a bare `process` instead of a full WindowContext, so
-//    window titles are no longer persisted into the cache.
-// 5: words are no longer cut at window records or counted after a long gap,
-//    and WordInstance carries `held`.
-// 6: words also end at punctuation, and keep apostrophes and mid-word capitals.
+// Bump whenever a FileContribution comes out differently for the same file,
+// whether its shape or its contents changed. An older cache is thrown away and
+// rebuilt, never migrated. What mergeContributions derives is never cached, so
+// changing that needs no bump.
 export const CACHE_VERSION = 6;
 
 export interface CacheData {
@@ -59,7 +35,7 @@ function emptyCache(): CacheData {
 
 function serializeContribution(contribution: FileContribution): SerializedContribution {
   const serialized: Record<string, unknown> = { ...contribution };
-  for (const field of MAP_FIELDS) {
+  for (const field of MAP_FIELD_NAMES) {
     serialized[field] = [...contribution[field]];
   }
   return serialized as unknown as SerializedContribution;
@@ -67,7 +43,7 @@ function serializeContribution(contribution: FileContribution): SerializedContri
 
 function deserializeContribution(serialized: SerializedContribution): FileContribution {
   const contribution: Record<string, unknown> = { ...serialized };
-  for (const field of MAP_FIELDS) {
+  for (const field of MAP_FIELD_NAMES) {
     contribution[field] = new Map(serialized[field] as ReadonlyArray<readonly [unknown, unknown]>);
   }
   return contribution as unknown as FileContribution;
@@ -86,11 +62,6 @@ export function loadCacheFile(cachePath: string): CacheData {
     if (parsed && parsed.version === CACHE_VERSION && parsed.files && typeof parsed.files === 'object') {
       return parsed as CacheData;
     }
-    // A missing/older version (1, from before per-program tracking existed;
-    // 2, from before per-program last-used timestamps; 3, from before window
-    // titles were dropped from word instances) is discarded rather than
-    // migrated — every file gets recomputed once and the cache heals itself on
-    // the next build.
     return emptyCache();
   } catch {
     return emptyCache();
@@ -111,17 +82,12 @@ export function saveCacheFile(cachePath: string, data: CacheData): void {
   }
 }
 
-// Loads every session file's contribution, reusing a disk-persisted per-file
-// entry keyed on the file's (size, mtimeMs). Any append changes the size, so
-// an actively-growing capture file invalidates itself; a finished session
-// never changes again and so is decoded exactly once ever. Returned
-// contributions are unfiltered — callers merge them (possibly more than once,
-// with different range options) via mergeContributions.
+// Every session's contribution, decoding only the files that changed since the
+// last time. A finished recording never changes, so it is decoded once.
 //
-// Note the stat-then-read ordering below is deliberate. If the file grows
-// between the two, the entry is stored under the *smaller* pre-read size, so
-// the next build sees a mismatch and recomputes — the stale entry can never be
-// served. The failure direction is a wasted cache write, never wrong data.
+// The size is read before the contents on purpose. If the file grows in
+// between, the entry is stored under the smaller size and simply recomputed
+// next time, so a stale one can't be served.
 export function loadCachedContributions(sessionsDir: string): FileContribution[] {
   const files = listSessionFiles(sessionsDir);
   if (files.length === 0) {
@@ -133,14 +99,7 @@ export function loadCachedContributions(sessionsDir: string): FileContribution[]
   const nextFiles: CacheData['files'] = {};
   let dirty = false;
 
-  // flatMap, not map: one unreadable file must not blank the whole dashboard.
-  // readSessionFile only converts RangeError into graceful truncation, so a
-  // zero-length or non-.klog file throws from decodeHeader ('bad magic bytes'),
-  // and a file deleted between readdirSync and statSync throws ENOENT — both of
-  // which used to propagate all the way to the server's 500 handler. Skipping
-  // the bad file keeps the other N-1 readable sessions on the page; note this
-  // makes sessionCount the number of *readable* sessions, which is the honest
-  // number.
+  // One unreadable file must not hide all the others.
   const contributions = files.flatMap((filePath) => {
     const name = basename(filePath);
     try {
@@ -172,17 +131,6 @@ export function loadCachedContributions(sessionsDir: string): FileContribution[]
   return contributions;
 }
 
-// Builds the same AggregateSummary as buildAggregateSummary, but reuses
-// loadCachedContributions's disk-persisted per-file contributions instead of
-// decoding every session file on every render.
-//
-// This is why AggregateSummary fields that are computed inside
-// mergeContributions (e.g. the totalWords/distinctWords family) never need a
-// cache version bump when added: mergeContributions always runs fresh on
-// every dashboard build, over whichever FileContributions came out of
-// loadCachedContributions — cached or freshly decoded. Only a field that needs
-// to live *inside* FileContribution/SerializedContribution requires a version
-// bump.
 export function buildCachedAggregateSummary(
   sessionsDir: string,
   options: BuildAggregateSummaryOptions = {},

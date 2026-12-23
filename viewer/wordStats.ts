@@ -144,10 +144,6 @@ export function extractWordInstances(events: DecodedEvent[]): WordInstance[] {
   return instances;
 }
 
-export function extractWords(events: DecodedEvent[]): string[] {
-  return extractWordInstances(events).map((instance) => instance.word);
-}
-
 export function countWords(words: string[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const word of words) {
@@ -161,6 +157,6 @@ export interface WordCount {
   count: number;
 }
 
-export function topWords(counts: Map<string, number>, limit = 10, exclude: ReadonlySet<string> = new Set()): WordCount[] {
-  return topNEntries(counts, limit, exclude).map(([word, count]) => ({ word, count }));
+export function topWords(counts: ReadonlyMap<string, number>, limit = 10): WordCount[] {
+  return topNEntries(counts, limit).map(([word, count]) => ({ word, count }));
 }

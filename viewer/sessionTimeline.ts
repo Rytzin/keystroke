@@ -2,7 +2,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { decodeHeader, decodeRecord, HEADER_LENGTH } from '../src/binaryFormat';
 import { UNKNOWN_CONTEXT } from '../src/activeWindow';
-import { listSessionFiles } from './aggregateViewer';
+import { listSessionFiles } from './sessionFiles';
 import { programDisplayName, programFoldKey } from './programName';
 
 // How many columns the activity strip on a file row is drawn with. Fixed rather

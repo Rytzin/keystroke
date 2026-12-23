@@ -4,13 +4,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { encodeHeader, encodeEvent, encodeContextRecord, type KeyEventRecord } from '../src/binaryFormat';
-import {
-  listSessionFiles,
-  buildAggregateSummary,
-  formatAggregateSummary,
-  type AggregateSummary,
-} from '../viewer/aggregateViewer';
+import { listSessionFiles } from '../viewer/sessionFiles';
+import { buildAggregateSummary, formatAggregateSummary, type AggregateSummary } from '../viewer/aggregateViewer';
 import { MIN_OCCURRENCES } from '../viewer/struggleWords';
+import { mapWordViews } from '../viewer/wordFilters';
 import { STOP_WORDS } from '../viewer/stopWords';
 import { parseDateRange } from '../viewer/dateRange';
 
@@ -20,6 +17,8 @@ function writeSessionFile(dir: string, name: string, startEpochMs: number, event
   writeFileSync(filePath, Buffer.concat(buffers));
   return filePath;
 }
+
+const EMPTY = { total: 0, distinct: 0, top: [] };
 
 // Absorbs every AggregateSummary field a formatAggregateSummary test doesn't
 // care about, so adding one to the summary doesn't break these fixtures —
@@ -32,29 +31,10 @@ function summaryFixture(overrides: Partial<AggregateSummary>): AggregateSummary 
     totalEvents: 0,
     totalKeyPresses: 0,
     totalRepeats: 0,
-    totalWords: 0,
-    totalWordsNoStopWords: 0,
-    totalWordsNoSingleLetters: 0,
-    totalWordsNoStopWordsNoSingleLetters: 0,
-    totalKeyPressesNoSpace: 0,
-    distinctWords: 0,
-    distinctWordsNoStopWords: 0,
-    distinctWordsNoSingleLetters: 0,
-    distinctWordsNoStopWordsNoSingleLetters: 0,
-    distinctKeys: 0,
-    distinctKeysNoSpace: 0,
-    topKeycodes: [],
-    topKeycodesNoSpace: [],
-    topWords: [],
-    topWordsNoStopWords: [],
-    topWordsNoSingleLetters: [],
-    topWordsNoStopWordsNoSingleLetters: [],
-    struggleWords: [],
-    struggleWordsNoSingleLetters: [],
-    wordGraph: { hubs: [], links: [] },
-    wordGraphNoStopWords: { hubs: [], links: [] },
-    wordGraphNoSingleLetters: { hubs: [], links: [] },
-    wordGraphNoStopWordsNoSingleLetters: { hubs: [], links: [] },
+    keys: { all: EMPTY, 'no-space': EMPTY },
+    words: mapWordViews(() => EMPTY),
+    wordGraphs: mapWordViews(() => ({ hubs: [], links: [] })),
+    struggleWords: { all: [], 'no-singles': [] },
     byProgram: [],
     ...overrides,
   };
@@ -105,8 +85,8 @@ test('buildAggregateSummary combines counts, date range, and top keys across ses
     assert.equal(summary.totalEvents, 6);
     assert.equal(summary.totalKeyPresses, 4);
     assert.equal(summary.totalRepeats, 1);
-    assert.deepEqual(summary.topKeycodes[0], { keycode: 0x001e, count: 2 });
-    assert.deepEqual(summary.topKeycodes[1], { keycode: 0x0030, count: 2 });
+    assert.deepEqual(summary.keys.all.top[0], { keycode: 0x001e, count: 2 });
+    assert.deepEqual(summary.keys.all.top[1], { keycode: 0x0030, count: 2 });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -136,12 +116,12 @@ test('buildAggregateSummary excludes the space key from topKeycodesNoSpace but n
     ]);
 
     const summary = buildAggregateSummary([file]);
-    assert.deepEqual(summary.topKeycodes[0], { keycode: SPACE, count: 3 });
+    assert.deepEqual(summary.keys.all.top[0], { keycode: SPACE, count: 3 });
     assert.equal(
-      summary.topKeycodesNoSpace.some((entry) => entry.keycode === SPACE),
+      summary.keys['no-space'].top.some((entry) => entry.keycode === SPACE),
       false,
     );
-    assert.deepEqual(summary.topKeycodesNoSpace[0], { keycode: A, count: 1 });
+    assert.deepEqual(summary.keys['no-space'].top[0], { keycode: A, count: 1 });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -185,12 +165,12 @@ test('buildAggregateSummary tallies words across sessions, ignoring the session 
     ]);
 
     const summary = buildAggregateSummary([file1, file2]);
-    assert.deepEqual(summary.topWords, [
+    assert.deepEqual(summary.words.all.top, [
       { word: 'hi', count: 2 },
       { word: 'bye', count: 1 },
     ]);
     // Neither has been typed often enough to be ranked.
-    assert.deepEqual(summary.struggleWords, []);
+    assert.deepEqual(summary.struggleWords.all, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -239,9 +219,9 @@ test('buildAggregateSummary computes a wordGraph, never linking words across a s
     ]);
 
     const summary = buildAggregateSummary([file1, file2], { wordGraph: { hubCount: 4, minLinkWeight: 1 } });
-    assert.deepEqual(summary.wordGraph.hubs.map((h) => h.word).sort(), ['cat', 'fox', 'jump', 'quick']);
+    assert.deepEqual(summary.wordGraphs.all.hubs.map((h) => h.word).sort(), ['cat', 'fox', 'jump', 'quick']);
     assert.deepEqual(
-      summary.wordGraph.links.map((l) => `${l.a}|${l.b}`).sort(),
+      summary.wordGraphs.all.links.map((l) => `${l.a}|${l.b}`).sort(),
       ['cat|quick', 'fox|jump'],
     );
   } finally {
@@ -275,15 +255,15 @@ test('buildAggregateSummary computes struggleWords from per-word timing and back
     const file2 = writeSessionFile(dir, '20260102T000000.klog', 2000, attempts);
 
     const summary = buildAggregateSummary([file1, file2]);
-    assert.equal(summary.struggleWords.length, 1);
-    assert.equal(summary.struggleWords[0].word, 'hi');
-    assert.equal(summary.struggleWords[0].occurrences, 2 * (MIN_OCCURRENCES - 1));
-    assert.equal(summary.struggleWords[0].avgBackspaces, 1);
+    assert.equal(summary.struggleWords.all.length, 1);
+    assert.equal(summary.struggleWords.all[0].word, 'hi');
+    assert.equal(summary.struggleWords.all[0].occurrences, 2 * (MIN_OCCURRENCES - 1));
+    assert.equal(summary.struggleWords.all[0].avgBackspaces, 1);
     // Deltas per occurrence: h->i is 300ms, then i(after backspace)->i is
     // 100ms (the 50ms backspace plus the 50ms retype, since the gap is
     // measured from the last *accepted* letter, not the backspace). Median
     // of equally many 300s and 100s is 200.
-    assert.equal(summary.struggleWords[0].medianDeltaMs, 200);
+    assert.equal(summary.struggleWords.all[0].medianDeltaMs, 200);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -327,12 +307,12 @@ test('buildAggregateSummary excludes stop words from topWordsNoStopWords but not
     ]);
 
     const summary = buildAggregateSummary([file]);
-    assert.deepEqual(summary.topWords[0], { word: 'the', count: 2 });
+    assert.deepEqual(summary.words.all.top[0], { word: 'the', count: 2 });
     assert.equal(
-      summary.topWordsNoStopWords.some((entry) => entry.word === 'the'),
+      summary.words['no-stopwords'].top.some((entry) => entry.word === 'the'),
       false,
     );
-    assert.deepEqual(summary.topWordsNoStopWords[0], { word: 'hi', count: 2 });
+    assert.deepEqual(summary.words['no-stopwords'].top[0], { word: 'hi', count: 2 });
     assert.equal(STOP_WORDS.has('the'), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -380,13 +360,13 @@ test('buildAggregateSummary computes true totals/distinct counts, not just the v
 
     const summary = buildAggregateSummary([file]);
     assert.equal(summary.totalKeyPresses, 14);
-    assert.equal(summary.totalKeyPressesNoSpace, 10);
-    assert.equal(summary.distinctKeys, 5);
-    assert.equal(summary.distinctKeysNoSpace, 4);
-    assert.equal(summary.totalWords, 4);
-    assert.equal(summary.totalWordsNoStopWords, 2);
-    assert.equal(summary.distinctWords, 2);
-    assert.equal(summary.distinctWordsNoStopWords, 1);
+    assert.equal(summary.keys['no-space'].total, 10);
+    assert.equal(summary.keys.all.distinct, 5);
+    assert.equal(summary.keys['no-space'].distinct, 4);
+    assert.equal(summary.words.all.total, 4);
+    assert.equal(summary.words['no-stopwords'].total, 2);
+    assert.equal(summary.words.all.distinct, 2);
+    assert.equal(summary.words['no-stopwords'].distinct, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -418,16 +398,16 @@ test('buildAggregateSummary accepts a topLimit option to widen topWords/topKeyco
     const file = writeSessionFile(dir, '20260101T000000.klog', 1000, events);
 
     const defaultSummary = buildAggregateSummary([file]);
-    assert.equal(defaultSummary.topWords.length, 10);
-    assert.equal(defaultSummary.topKeycodes.length, 10);
+    assert.equal(defaultSummary.words.all.top.length, 10);
+    assert.equal(defaultSummary.keys.all.top.length, 10);
 
     const widened = buildAggregateSummary([file], { topLimit: 50 });
-    assert.equal(widened.topWords.length, 12);
-    assert.equal(widened.topKeycodes.length, 13); // 12 letters + the space key
-    assert.equal(widened.topKeycodesNoSpace.length, 12);
+    assert.equal(widened.words.all.top.length, 12);
+    assert.equal(widened.keys.all.top.length, 13); // 12 letters + the space key
+    assert.equal(widened.keys['no-space'].top.length, 12);
     // "a" and "i" are single-letter stop words among the 12; the rest (b,
     // c, d, e, f, g, h, j, k, l) are not.
-    assert.equal(widened.topWordsNoStopWords.length, 10);
+    assert.equal(widened.words['no-stopwords'].top.length, 10);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -468,19 +448,19 @@ test('buildAggregateSummary computes a wordGraphNoStopWords that drops stop-word
 
     const summary = buildAggregateSummary([file], { wordGraph: { hubCount: 3, minLinkWeight: 1 } });
     assert.deepEqual(
-      summary.wordGraphNoStopWords.hubs.map((h) => h.word).sort(),
+      summary.wordGraphs['no-stopwords'].hubs.map((h) => h.word).sort(),
       ['dog', 'fox'],
       'expected "the" to be dropped as a stop word',
     );
     assert.deepEqual(
-      summary.wordGraphNoStopWords.links,
+      summary.wordGraphs['no-stopwords'].links,
       [{ a: 'dog', b: 'fox', weight: 1 }],
       'expected fox and dog to be linked directly once "the" is removed from the sequence',
     );
     // The regular wordGraph is unaffected — "the" still appears there since
     // it's real typed data, and fox/dog are still only linked to "the".
-    assert.ok(summary.wordGraph.hubs.some((h) => h.word === 'the'));
-    assert.equal(summary.wordGraph.links.some((l) => l.a === 'dog' && l.b === 'fox'), false);
+    assert.ok(summary.wordGraphs.all.hubs.some((h) => h.word === 'the'));
+    assert.equal(summary.wordGraphs.all.links.some((l) => l.a === 'dog' && l.b === 'fox'), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -668,17 +648,8 @@ test('formatAggregateSummary renders a readable summary with date range, top key
     totalEvents: 10,
     totalKeyPresses: 4,
     totalRepeats: 1,
-    totalWords: 3,
-    totalWordsNoStopWords: 3,
-    totalKeyPressesNoSpace: 4,
-    distinctWords: 1,
-    distinctWordsNoStopWords: 1,
-    distinctKeys: 1,
-    distinctKeysNoSpace: 1,
-    topKeycodes: [{ keycode: 0x001e, count: 2 }],
-    topKeycodesNoSpace: [{ keycode: 0x001e, count: 2 }],
-    topWords: [{ word: 'hi', count: 3 }],
-    topWordsNoStopWords: [{ word: 'hi', count: 3 }],
+    keys: { all: { total: 4, distinct: 1, top: [{ keycode: 0x001e, count: 2 }] }, 'no-space': EMPTY },
+    words: { ...mapWordViews(() => EMPTY), all: { total: 3, distinct: 1, top: [{ word: 'hi', count: 3 }] } },
   });
   const text = formatAggregateSummary(summary);
   assert.match(text, /Sessions: 2/);
@@ -735,24 +706,24 @@ test('buildAggregateSummary drops single-letter words from the word, graph and t
 
     const summary = buildAggregateSummary([file]);
 
-    assert.equal(summary.topWords[0].word, 'd');
+    assert.equal(summary.words.all.top[0].word, 'd');
     assert.deepEqual(
-      summary.topWordsNoSingleLetters.map((w) => w.word),
+      summary.words['no-singles'].top.map((w) => w.word),
       ['fox', 'dog'],
     );
 
-    assert.equal(summary.totalWords, 9);
-    assert.equal(summary.distinctWords, 3);
-    assert.equal(summary.totalWordsNoSingleLetters, 4);
-    assert.equal(summary.distinctWordsNoSingleLetters, 2);
+    assert.equal(summary.words.all.total, 9);
+    assert.equal(summary.words.all.distinct, 3);
+    assert.equal(summary.words['no-singles'].total, 4);
+    assert.equal(summary.words['no-singles'].distinct, 2);
 
     // Unfiltered, "d" is the hub: fox and dog only reach each other through it.
     assert.ok(
-      summary.wordGraph.links.some((l) => l.a === 'd' || l.b === 'd'),
+      summary.wordGraphs.all.links.some((l) => l.a === 'd' || l.b === 'd'),
       'the unfiltered graph should link the single letter to its neighbours',
     );
     assert.equal(
-      summary.wordGraph.links.some((l) => l.a === 'dog' && l.b === 'fox'),
+      summary.wordGraphs.all.links.some((l) => l.a === 'dog' && l.b === 'fox'),
       false,
       'fox and dog sit side by side only once in the raw sequence, below the link floor',
     );
@@ -762,10 +733,10 @@ test('buildAggregateSummary drops single-letter words from the word, graph and t
     // stop words already get. This is the behaviour, not an accident of
     // hiding nodes after the fact.
     assert.equal(
-      summary.wordGraphNoSingleLetters.hubs.some((h) => h.word.length === 1),
+      summary.wordGraphs['no-singles'].hubs.some((h) => h.word.length === 1),
       false,
     );
-    assert.deepEqual(summary.wordGraphNoSingleLetters.links, [{ a: 'dog', b: 'fox', weight: 3 }]);
+    assert.deepEqual(summary.wordGraphs['no-singles'].links, [{ a: 'dog', b: 'fox', weight: 3 }]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -802,19 +773,19 @@ test('struggleWordsNoSingleLetters drops single-letter words without rescoring t
     const summary = buildAggregateSummary([file]);
 
     assert.deepEqual(
-      summary.struggleWords.map((w) => w.word),
+      summary.struggleWords.all.map((w) => w.word),
       ['d', 'hi'],
     );
-    assert.equal(summary.struggleWords[0].score, 100);
-    const hiScore = summary.struggleWords[1].score;
+    assert.equal(summary.struggleWords.all[0].score, 100);
+    const hiScore = summary.struggleWords.all[1].score;
 
     assert.deepEqual(
-      summary.struggleWordsNoSingleLetters.map((w) => w.word),
+      summary.struggleWords['no-singles'].map((w) => w.word),
       ['hi'],
     );
     // Absolute scale: "hi" keeps the number it had when "d" was still in the
     // list, rather than being renormalized to 100 as the new worst word.
-    assert.equal(summary.struggleWordsNoSingleLetters[0].score, hiScore);
+    assert.equal(summary.struggleWords['no-singles'][0].score, hiScore);
     assert.notEqual(hiScore, 100);
   } finally {
     rmSync(dir, { recursive: true, force: true });
