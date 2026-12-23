@@ -14,7 +14,7 @@ import {
   wheelScript,
   chartControlsScript,
   BAR_READOUT_SCRIPT,
-  GRAPH_ZOOM_SCRIPT,
+  graphZoomScript,
   GRAPH_HOVER_SCRIPT,
   GRAPH_FILTERS_SCRIPT,
   STRUGGLE_FILTER_SCRIPT,
@@ -423,6 +423,8 @@ const WHEEL_TABS = TABS.map((tab) => tab.name);
 const WHEEL_SIZE = 400;
 const WHEEL_BOTTOM_OFFSET = -270;
 const SPOKE_RADIUS = 160;
+// Below this the floating controls would sit on top of the wheel.
+const NARROW_MAX_WIDTH = 720;
 // Half the arc each label is centred on. 55deg of the 72deg slice leaves the
 // longest tab name room to curve without running into its neighbour.
 const SPOKE_ARC_SPAN = 55;
@@ -1038,6 +1040,8 @@ ${renderThemeStyles()}
   body {
     margin: 0;
     height: 100vh;
+    /* Phone browsers count the area behind their toolbars in 100vh. */
+    height: 100dvh;
     display: flex;
     flex-direction: column;
     background: var(--page-pattern) var(--bg);
@@ -1213,6 +1217,8 @@ ${renderThemeStyles()}
     border-radius: var(--radius);
   }
   .graph-svg {
+    /* The zoom script handles drags and pinches itself. */
+    touch-action: none;
     width: 100%;
     height: 100%;
     max-width: none;
@@ -1853,6 +1859,207 @@ ${renderThemeStyles()}
     font-size: 11px;
     color: var(--text-muted);
   }
+  /* ---- Narrow windows and phones ----
+     The desktop layout floats its controls beside the wheel, and a phone has
+     no "beside". Here they join the panel's column and the wheel shrinks. Kept
+     last so it overrides the rules above without raising specificity. */
+  @media (max-width: ${NARROW_MAX_WIDTH}px) {
+    .header-row {
+      padding: 16px 16px 12px;
+    }
+    .tab-panel,
+    .tab-panel[data-tab='Graph'] {
+      padding: 10px 16px 112px;
+    }
+    .wheel {
+      bottom: -230px;
+      width: 330px;
+      height: 330px;
+    }
+    /* A touch screen has no pointer to bring near the edge, so a tucked wheel
+       could not be brought back. */
+    .wheel.wheel-tucked {
+      --wheel-tuck: 0px;
+    }
+    .wheel-hint.wheel-tucked {
+      opacity: 1;
+    }
+    .wheel-hint {
+      bottom: 12px;
+      width: max-content;
+    }
+    .range-control {
+      align-self: stretch;
+      justify-content: center;
+    }
+    .range-control .segmented {
+      gap: 14px;
+    }
+    .segment {
+      white-space: nowrap;
+      padding: 8px 2px;
+    }
+    /* Wider than this tall, so ten bars keep room for their labels. */
+    .chart-svg {
+      max-height: 92vw;
+    }
+    /* The drawing is scaled to about half size here, so its text is set
+       larger to come out near 11px. */
+    .axis-label,
+    .word-label {
+      font-size: 21px;
+    }
+    /* Two columns of single lines, so the readout is as tall filled as empty.
+       If it grew, the chart would shrink and slide the tapped bar out from
+       under the finger, which clears the readout again. */
+    .bar-readout {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 4px 12px;
+      width: 100%;
+    }
+    .readout-cell {
+      min-width: 0;
+      white-space: nowrap;
+    }
+    /* Insights has the most controls and the least room; "Vs. top word" can be
+       read off the bars. */
+    .bar-readout[data-readout='insights'] .readout-cell:last-child {
+      display: none;
+    }
+    .zoom-status {
+      display: none;
+    }
+    .chart-controls,
+    .graph-controls,
+    .struggle-controls {
+      position: static;
+      flex: 0 0 auto;
+      flex-flow: row wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 4px 20px;
+      width: 100%;
+      margin-top: 12px;
+    }
+    .toggle-label {
+      align-self: center;
+      padding: 6px 0;
+    }
+    .program-name {
+      flex: 1 1 0;
+    }
+    .program-row {
+      gap: 8px 12px;
+      padding: 12px 0;
+    }
+    .program-stats {
+      flex-basis: 100%;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px 12px;
+    }
+    .program-stat {
+      min-width: 0;
+    }
+    .program-stat-wide {
+      grid-column: 1 / -1;
+    }
+    .sessions-summary {
+      padding: 0 0 8px;
+    }
+    .session-head {
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      padding: 12px 0;
+    }
+    .session-when {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    .session-name {
+      overflow-wrap: anywhere;
+    }
+    .activity-strip {
+      flex: 1 1 100%;
+    }
+    .session-figures {
+      flex: 1 1 100%;
+      display: grid;
+      grid-template-columns: repeat(4, auto);
+      justify-content: space-between;
+    }
+    .session-figure {
+      min-width: 0;
+    }
+    .session-spans,
+    .session-footer {
+      margin-left: 0;
+      margin-right: 0;
+    }
+    /* The title gives way first: the icon and name say which program it was. */
+    .span-process {
+      width: 84px;
+    }
+    .span-keys {
+      width: 44px;
+    }
+  }
+  /* A phone on its side: wide enough for the desktop layout, but the header,
+     wheel and paddings would leave the chart a sliver. */
+  @media (min-width: ${NARROW_MAX_WIDTH + 1}px) and (max-height: 500px) {
+    .header-row {
+      padding: 8px 24px;
+    }
+    .tab-panel {
+      padding: 6px 24px 76px;
+    }
+    .wheel {
+      bottom: -230px;
+      width: 300px;
+      height: 300px;
+    }
+    .wheel.wheel-tucked {
+      --wheel-tuck: 0px;
+    }
+    .wheel-hint {
+      bottom: 6px;
+    }
+    .axis-label,
+    .word-label {
+      font-size: 21px;
+    }
+    .bar-readout {
+      margin-top: 4px;
+      min-height: 36px;
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      column-gap: 20px;
+      white-space: nowrap;
+    }
+    .readout-cell {
+      min-width: 0;
+    }
+    .zoom-status {
+      display: none;
+    }
+    .chart-controls,
+    .graph-controls,
+    .struggle-controls {
+      right: 24px;
+      bottom: 6px;
+      gap: 0;
+    }
+    .toggle-label {
+      padding: 3px 0;
+    }
+    /* Leaves the controls' column clear, since they no longer fit below it. */
+    .chart-svg,
+    .bar-readout {
+      width: calc(100% - 170px);
+      align-self: flex-start;
+    }
+  }
 </style>
 </head>
 <body>
@@ -1908,7 +2115,7 @@ ${renderThemeStyles()}
 
     ${BAR_READOUT_SCRIPT}
 
-    ${GRAPH_ZOOM_SCRIPT}
+    ${graphZoomScript(NARROW_MAX_WIDTH)}
     ${GRAPH_HOVER_SCRIPT}
 
     ${GRAPH_FILTERS_SCRIPT}

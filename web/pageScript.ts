@@ -400,7 +400,10 @@ export const BAR_READOUT_SCRIPT = `
       };
     })();`;
 
-export const GRAPH_ZOOM_SCRIPT = `
+// Mouse, pen and touch all arrive as pointer events, so one pointer pans and
+// two pinch-zoom without a second code path for touch.
+export function graphZoomScript(narrowMaxWidth: number): string {
+  return `
     (function () {
       // Hiding stop words swaps in a whole different node/edge set (and
       // therefore a differently-shaped layout), not just a filtered view
@@ -409,6 +412,18 @@ export const GRAPH_ZOOM_SCRIPT = `
       // shared viewport trying to serve two unrelated layouts.
       var svgs = Array.prototype.slice.call(document.querySelectorAll('.graph-svg'));
 
+      // The layout is wide, so fitting all of it into a portrait phone shrinks
+      // every word to a dot. There it fills the height instead and starts on
+      // the middle, with the rest a drag away.
+      var narrow = window.matchMedia('(max-width: ${narrowMaxWidth}px) and (orientation: portrait)');
+      function fitToShape() {
+        svgs.forEach(function (svg) {
+          svg.setAttribute('preserveAspectRatio', narrow.matches ? 'xMidYMid slice' : 'xMidYMid meet');
+        });
+      }
+      narrow.addEventListener('change', fitToShape);
+      fitToShape();
+
       function setupGraphZoom(svg) {
         var viewport = svg.querySelector('.graph-viewport');
         var MIN_SCALE = 0.5;
@@ -416,9 +431,8 @@ export const GRAPH_ZOOM_SCRIPT = `
         var scale = 1;
         var translateX = 0;
         var translateY = 0;
-        var dragging = false;
-        var dragStart = null;
-        var dragOrigin = null;
+        // Pointers currently down, by pointerId, at their last position.
+        var pointers = new Map();
 
         function applyTransform() {
           viewport.setAttribute('transform', 'translate(' + translateX + ',' + translateY + ') scale(' + scale + ')');
@@ -432,47 +446,65 @@ export const GRAPH_ZOOM_SCRIPT = `
           return pt.matrixTransform(ctm.inverse());
         }
 
+        // Scales around a point, so whatever is under it stays put.
+        function zoomAt(point, factor) {
+          var newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
+          translateX = point.x - ((point.x - translateX) / scale) * newScale;
+          translateY = point.y - ((point.y - translateY) / scale) * newScale;
+          scale = newScale;
+        }
+
+        // Where the pointers are as a group: their middle, and how far apart.
+        function gesture() {
+          var points = Array.from(pointers.values());
+          var a = points[0];
+          var b = points[1] || a;
+          return {
+            center: svgPoint((a.x + b.x) / 2, (a.y + b.y) / 2),
+            spread: Math.hypot(a.x - b.x, a.y - b.y),
+          };
+        }
+
         svg.addEventListener(
           'wheel',
           function (event) {
             event.preventDefault();
-            var point = svgPoint(event.clientX, event.clientY);
-            var worldX = (point.x - translateX) / scale;
-            var worldY = (point.y - translateY) / scale;
-            var factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
-            var newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
-            translateX = point.x - worldX * newScale;
-            translateY = point.y - worldY * newScale;
-            scale = newScale;
+            zoomAt(svgPoint(event.clientX, event.clientY), event.deltaY < 0 ? 1.1 : 1 / 1.1);
             applyTransform();
           },
           { passive: false },
         );
 
-        svg.addEventListener('mousedown', function (event) {
-          dragging = true;
-          dragStart = { x: event.clientX, y: event.clientY };
-          dragOrigin = { x: translateX, y: translateY };
+        svg.addEventListener('pointerdown', function (event) {
+          pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
         });
 
-        window.addEventListener('mousemove', function (event) {
-          if (!dragging) return;
-          var start = svgPoint(dragStart.x, dragStart.y);
-          var current = svgPoint(event.clientX, event.clientY);
-          translateX = dragOrigin.x + (current.x - start.x);
-          translateY = dragOrigin.y + (current.y - start.y);
+        // On window, so a drag that leaves the graph keeps going.
+        window.addEventListener('pointermove', function (event) {
+          if (!pointers.has(event.pointerId)) return;
+          var before = gesture();
+          pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+          var after = gesture();
+          translateX += after.center.x - before.center.x;
+          translateY += after.center.y - before.center.y;
+          if (before.spread > 0 && after.spread > 0) {
+            zoomAt(after.center, after.spread / before.spread);
+          }
           applyTransform();
         });
 
-        window.addEventListener('mouseup', function () {
-          dragging = false;
-        });
+        function release(event) {
+          pointers.delete(event.pointerId);
+        }
+        window.addEventListener('pointerup', release);
+        window.addEventListener('pointercancel', release);
 
         applyTransform();
       }
 
       svgs.forEach(setupGraphZoom);
     })();`;
+}
 
 // Names a hovered satellite in an overlay above the graph — the word only, no
 // stats — and softly blurs every cluster except the hovered one, so the word
@@ -511,7 +543,9 @@ export const GRAPH_HOVER_SCRIPT = `
       });
 
       document.addEventListener('wheel', clear, { passive: true });
-      document.addEventListener('mousedown', clear);
+      // Not mousedown: a tap sends that after mouseover, which would hide the
+      // word the same tap had just shown.
+      document.addEventListener('pointerdown', clear);
     })();`;
 
 // Two independent filters, so four pre-rendered scenes; the id is assembled
@@ -581,7 +615,7 @@ export interface ChartGeometry {
 // Bar-geometry and nice-tick math restated here for the browser, rather than
 // imported from web/chart.ts — deliberate duplication (see chart.ts's
 // comment) matching the no-build-step, single-self-contained-response
-// precedent set by GRAPH_ZOOM_SCRIPT above.
+// precedent set by graphZoomScript above.
 export function chartZoomScript(geometry: ChartGeometry): string {
   const declarations = Object.entries(geometry)
     .map(([name, value]) => `      var ${name} = ${JSON.stringify(value)};`)
