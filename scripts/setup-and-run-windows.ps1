@@ -1,12 +1,13 @@
 # Sets up and runs the keystroke logger on Windows.
 #
+# Runs whatever is checked out and never touches git: setting up must not
+# switch branches or pull changes behind the user's back.
+#
 # Targets Windows PowerShell 5.1, so: no '&&' as a statement separator, no
 # ternaries, and ASCII-only output (5.1 reads a BOM-less .ps1 as ANSI, so a
 # non-ASCII character here would come out as mojibake).
 
 $ErrorActionPreference = 'Stop'
-
-$BranchName = 'feature/active-window-tracking'
 
 # These three ship install scripts, and npm 11 defers install scripts by
 # default. Skipping them is silent at install time but fatal later: koffi and
@@ -47,26 +48,6 @@ if (-not (Test-CommandExists 'npm')) {
     throw "npm was not found on PATH. Install Node.js from https://nodejs.org and open a NEW terminal."
 }
 Write-Host ("Node {0} / npm {1}" -f (node --version), (npm --version))
-
-# git is genuinely optional here: the script lives inside the repo, so the
-# files are already present. Syncing the branch is a convenience, not a
-# prerequisite, and Git for Windows is often simply not installed.
-if (Test-CommandExists 'git') {
-    Write-Host "Syncing $BranchName ..."
-    git fetch origin
-    Assert-ExitCode 'git fetch'
-    git checkout $BranchName
-    Assert-ExitCode 'git checkout'
-    git pull
-    Assert-ExitCode 'git pull'
-} else {
-    Write-Host ""
-    Write-Warning "git was not found on PATH - skipping the branch sync."
-    Write-Warning "Using whatever is already checked out in this directory."
-    Write-Warning "To enable syncing: install Git for Windows (https://git-scm.com/download/win),"
-    Write-Warning "choose the 'Git from the command line' PATH option, then reopen this terminal."
-    Write-Host ""
-}
 
 # A node_modules built under WSL holds Linux .so/.node binaries that Windows
 # node.exe cannot load, so it has to go before installing.

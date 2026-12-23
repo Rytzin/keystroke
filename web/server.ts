@@ -6,6 +6,7 @@ import { loadCachedContributions } from '../viewer/aggregateCache';
 import { listSessionFiles, mergeContributions, type AggregateSummary, type FileContribution } from '../viewer/aggregateViewer';
 import { programPathsFile } from '../src/programPaths';
 import { keycodeName } from '../viewer/keycodeNames';
+import { loadFontFaceCss } from './fonts';
 import { renderDashboardPage, renderInsightsScenes, renderRangeEmptyNotice, type RangeInfo } from './page';
 import { withBundledIcons } from '../viewer/bundledIcons';
 import { resolveProgramIcons } from '../viewer/programIcon';
@@ -210,6 +211,7 @@ function renderDashboard(sessionsDir: string, range: DateRange, inputsKey: strin
     wordGraphNoStopWordsNoSingleLetters: base.summary.wordGraphNoStopWordsNoSingleLetters,
     byProgram: base.summary.byProgram,
     programIcons: base.programIcons,
+    fontFaceCss: loadFontFaceCss(),
     totals: insightsTotals(insights),
   });
 }

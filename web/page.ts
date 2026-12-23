@@ -931,6 +931,9 @@ export interface DashboardData {
   // Program name (folded, see programFoldKey) -> PNG data URI. Absent entries
   // simply render the fallback tile — icons are decoration, never required.
   programIcons?: Map<string, string>;
+  // @font-face rules with the font files embedded, see fonts.ts. Without them
+  // the page falls back to system fonts; it never fetches any.
+  fontFaceCss?: string;
   // Absent only in tests that don't care about it — the server always
   // supplies one, All time included.
   range?: RangeInfo;
@@ -1026,11 +1029,9 @@ export function renderDashboardPage(data: DashboardData): string {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Keystroke Dashboard</title>
 <link rel="icon" type="image/svg+xml" href="${FAVICON_HREF}" />
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;600&family=Fira+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
 <script>${themeRestoreScript(THEMES.map((theme) => theme.id))}</script>
 <style>
+${data.fontFaceCss ?? ''}
 ${renderThemeStyles()}
   :root {
     --radius: 6px;
