@@ -369,7 +369,7 @@ test('buildCachedAggregateSummary preserves a program\'s last-used timestamp acr
 // it is invisible in the diff, so it is pinned here. If you add a Map to
 // FileContribution, this test failing is the reminder to bump CACHE_VERSION.
 test('the cached contribution shape has not changed, so CACHE_VERSION need not move', () => {
-  assert.equal(CACHE_VERSION, 5);
+  assert.equal(CACHE_VERSION, 6);
   assert.deepEqual(Object.keys(MAP_METRICS), [
     'keycodeCounts',
     'wordCounts',

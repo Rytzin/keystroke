@@ -100,6 +100,36 @@ test('extractWords abandons an in-progress word on a Ctrl/Alt/Win-held letter (s
   assert.deepEqual(extractWords(events), ['i']);
 });
 
+const COMMA = 0x33;
+const SLASH = 0x35;
+const APOSTROPHE = 0x28;
+const ENTER = 0x1c;
+const LEFT_SHIFT = 0x2a;
+const shift = { shift: true };
+
+test('extractWords ends a word at the punctuation that follows it', () => {
+  const hi = [keyDown(H, 0), keyDown(I, 100)];
+  assert.deepEqual(extractWords([...hi, keyDown(COMMA, 200)]), ['hi']);
+  assert.deepEqual(extractWords([...hi, keyDown(LEFT_SHIFT, 150, shift), keyDown(SLASH, 200, shift)]), ['hi'], 'hi?');
+  assert.deepEqual(extractWords([...hi, keyDown(LEFT_SHIFT, 150, shift), keyDown(DIGIT_1, 200, shift)]), ['hi'], 'hi!');
+  assert.deepEqual(extractWords([...hi, keyDown(SLASH, 200), keyDown(SPACE, 300)]), [], 'a bare slash is a path');
+});
+
+test('extractWords leaves out a word ended by Enter, which may be a password', () => {
+  assert.deepEqual(extractWords([keyDown(H, 0), keyDown(I, 100), keyDown(ENTER, 200)]), []);
+});
+
+test('extractWords keeps an apostrophe inside a word but not the quotes around one', () => {
+  const quote = (at: number) => keyDown(APOSTROPHE, at);
+  assert.deepEqual(extractWords([keyDown(H, 0), quote(100), keyDown(I, 200), keyDown(SPACE, 300)]), ["h'i"]);
+  assert.deepEqual(extractWords([quote(0), keyDown(H, 100), keyDown(I, 200), quote(300), keyDown(SPACE, 400)]), ['hi']);
+});
+
+test('extractWords does not cut a word at a capital in its middle', () => {
+  const events = [keyDown(H, 0), keyDown(LEFT_SHIFT, 50, shift), keyDown(I, 100, shift), keyDown(SPACE, 200)];
+  assert.deepEqual(extractWords(events), ['hi']);
+});
+
 test('extractWords ignores key-up events', () => {
   const events = [keyDown(H, 0), { ...keyDown(H, 0), eventType: 'up' as const }, keyDown(I, 100), keyDown(SPACE, 200)];
   assert.deepEqual(extractWords(events), ['hi']);

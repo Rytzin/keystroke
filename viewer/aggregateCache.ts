@@ -45,7 +45,8 @@ export interface CachedFileEntry {
 //    window titles are no longer persisted into the cache.
 // 5: words are no longer cut at window records or counted after a long gap,
 //    and WordInstance carries `held`.
-export const CACHE_VERSION = 5;
+// 6: words also end at punctuation, and keep apostrophes and mid-word capitals.
+export const CACHE_VERSION = 6;
 
 export interface CacheData {
   version: number;

@@ -196,13 +196,13 @@ The keyboard hook and the code that starts everything up aren't covered, because
 
 ## Limitations
 
-- **Only words that end with a space count.** Finishing a word with a full stop, a comma or Enter means it gets left out.
-- **Only the letters A to Z make up a word.** An apostrophe splits a word, so "don't" gets counted as "t".
+- **Words that end with Enter don't count.** This leaves out the last word of a chat message, but it also keeps passwords typed at a login prompt off the dashboard. They're still in the recording itself.
+- **Only the letters A to Z and apostrophes make up a word.** Anything with a digit or an accent in it gets left out.
 - **It assumes a QWERTY keyboard.** Keys are recorded by their position, so words will come out wrong on something like AZERTY or Dvorak.
 - **Typing can be credited to the wrong program** for up to 3 seconds after switching windows.
 - **You can't pause it or leave out certain programs.** It's either recording everything or it's off.
 - **The date filter only works on Insights,** and it goes by the day a recording started.
-- **Known bug:** if I delete a whole word and type a different one, the new word gets blamed for the pauses and backspaces of the old one. This can push its struggle index up.
+- **The struggle index can't tell why I deleted something.** If I erase a whole word, its pauses and backspaces aren't counted against the next word, even if I was retyping the same one.
 
 ## What's next
 

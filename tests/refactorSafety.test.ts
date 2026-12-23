@@ -180,33 +180,7 @@ test('INVARIANT: backspace on an empty buffer records nothing', () => {
   );
 });
 
-// CHARACTERIZATION (bug B1). Backspacing a word away to empty leaves deltas,
-// backspaceCount and lastLetterMs set, so the abandoned word's stats are
-// attributed to the next word typed.
-//
-// !! READ BEFORE FIXING. The obvious fix — `if (buffer.length === 0) reset();`
-// after the slice — makes this test pass but BREAKS the deliberate existing
-// test at tests/wordStats.test.ts:90 ("gives each word instance its own deltas
-// and backspace count"), which types b-<bs>-b-e and asserts the deleted
-// keystroke still counts as real typing effort. That case empties the buffer
-// too: mechanically it is the same shape as cat-<bs><bs><bs>-dog.
-//
-// So this needs a decision about what deltas MEAN once the buffer empties, not
-// a one-liner. The three options:
-//   1. Reset only when the deleted run is substantial (>= 2 backspaces to
-//      empty): keeps the b-<bs>-b-e test, severs cat -> dog. A heuristic with
-//      a magic number.
-//   2. Always reset on empty: cleanest rule, but retires that test and loses
-//      single-letter typo corrections.
-//   3. Keep today's behaviour and redefine deltas as "all effort since the
-//      last word boundary": cheapest, but Struggle still blames dog for cat.
-// Note that
-// `deltas.length === word.length - 1` is an invariant the analysis proposed,
-// not one the codebase ever promised.
-//
-// Whichever option is taken, update the expectations below to match, and say so
-// in the commit message.
-test('CHARACTERIZATION (bug B1): backspacing to empty leaks the dead word stats into the next word', () => {
+test('a word that was erased leaves nothing behind for the next one', () => {
   const instances = extractWordInstances([
     keyDown(C, 0),
     keyDown(A, 100),
@@ -220,17 +194,7 @@ test('CHARACTERIZATION (bug B1): backspacing to empty leaks the dead word stats 
     keyDown(SPACE, 900),
   ]);
 
-  assert.equal(instances.length, 1);
-  assert.equal(instances[0].word, 'dog');
-  // Buggy: 5 gaps for a 3-letter word, and cat's 3 backspaces.
-  assert.deepEqual(instances[0].deltas, [100, 100, 400, 100, 100]);
-  assert.equal(instances[0].backspaceCount, 3);
-
-  // The property the analysis proposed, stated explicitly so a fix has a
-  // target. It does NOT hold today, and options 1 and 3 in the doc would not
-  // restore it either — only "always reset on empty" would.
-  const holds = instances[0].deltas.length === instances[0].word.length - 1;
-  assert.equal(holds, false, 'deltas.length === word.length - 1 does not hold today');
+  assert.deepEqual(instances, [{ word: 'dog', deltas: [100, 100], backspaceCount: 0, process: CONTEXT.process }]);
 });
 
 // INVARIANT (the constraint B1's fix must not silently violate). This is the
@@ -262,28 +226,19 @@ test('INVARIANT: a single-letter typo correction keeps its typing effort (constr
   );
 });
 
-// FIXED (was bug B2). Backspace now carries the same isRepeat guard as the
-// Space and letter branches, so OS auto-repeat no longer inflates corrections.
-test('held-backspace auto-repeat is ignored, so only real corrections are counted', () => {
+test('holding Backspace erases a letter per repeat but counts as one correction', () => {
   const instances = extractWordInstances([
     keyDown(C, 0),
     keyDown(A, 100),
     keyDown(T, 200),
     keyDown(BACKSPACE, 300),
     keyDown(BACKSPACE, 350, { isRepeat: true }),
-    keyDown(BACKSPACE, 400, { isRepeat: true }),
-    keyDown(C, 500),
-    keyDown(A, 600),
-    keyDown(T, 700),
+    keyDown(O, 500),
+    keyDown(D, 600),
     keyDown(SPACE, 800),
   ]);
 
-  assert.equal(instances.length, 1);
-  assert.equal(instances[0].backspaceCount, 1, 'one real Backspace, two repeats ignored');
-
-  // A repeat must not pop a letter either: only the one real Backspace deleted
-  // a character ("cat" -> "ca"), then "cat" is typed on top of it.
-  assert.equal(instances[0].word, 'cacat');
+  assert.deepEqual(instances.map((i) => [i.word, i.backspaceCount]), [['cod', 1]]);
 });
 
 // INVARIANT. Backspace repeats are the only unguarded branch; letters and

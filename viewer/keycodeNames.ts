@@ -145,3 +145,24 @@ const LETTER_KEYCODES = new Set<number>([
 export function isLetterKey(keycode: number): boolean {
   return LETTER_KEYCODES.has(keycode);
 }
+
+const APOSTROPHE_KEYCODE = 0x28;
+
+export function isApostrophe(keycode: number, shift: boolean): boolean {
+  return keycode === APOSTROPHE_KEYCODE && !shift;
+}
+
+// Punctuation that can directly follow a word in a sentence: , . - ; with
+// Shift up, and ! ) : " ? with Shift down.
+const PLAIN_PUNCTUATION = new Set<number>([0x33, 0x34, 0x0c, 0x27]);
+const SHIFTED_PUNCTUATION = new Set<number>([0x02, 0x0b, 0x27, APOSTROPHE_KEYCODE, 0x35]);
+
+export function isSentencePunctuation(keycode: number, shift: boolean): boolean {
+  return (shift ? SHIFTED_PUNCTUATION : PLAIN_PUNCTUATION).has(keycode);
+}
+
+const SHIFT_KEYCODES = new Set<number>([0x2a, 0x36]);
+
+export function isShiftKey(keycode: number): boolean {
+  return SHIFT_KEYCODES.has(keycode);
+}
